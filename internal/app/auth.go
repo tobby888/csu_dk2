@@ -1,249 +1,298 @@
 package app
 
 import (
-	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
-	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tobby888/csu_dk2/internal/pyjson"
 )
 
+// Sign-up and sign-in happen on the web page with a username and password;
+// there is no email anywhere. New users need a register code from an admin
+// (unless CSU_DK_REQUIRE_REGISTER_CODE=false).
+
 const (
-	SessionCookie   = "csu_dk_session"
-	maxCodeAttempts = 5
+	SessionCookie = "csu_dk_session"
+
+	passwordMinLen    = 8
+	passwordMaxLen    = 128
+	pbkdf2Iterations  = 600_000
+	pbkdf2Scheme      = "pbkdf2_sha256"
+	badLoginMessage   = "用户名或密码错误"
+	noPasswordMessage = "该用户还没有设置密码，请联系管理员重置"
 )
 
-var (
-	emailRE      = regexp.MustCompile(`^[^` + pySpaceChars + `@]+@[^` + pySpaceChars + `@]+\.[^` + pySpaceChars + `@]+$`)
-	sixDigits    = regexp.MustCompile(`^[0-9]{6}$`)
-	authLimiters struct{ requestIP, verifyIP *SlidingWindow }
-)
-
-const pySpaceChars = `\t\n\v\f\r \x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
+var authGuards struct {
+	registerIP   *SlidingWindow
+	userFailures *FailureCooldown
+	ipFailures   *FailureCooldown
+}
 
 func initAuth() {
-	authLimiters.requestIP = NewSlidingWindow(Cfg.RequestIP().WindowMS, Cfg.RequestIP().Max)
-	authLimiters.verifyIP = NewSlidingWindow(Cfg.VerifyIP().WindowMS, Cfg.VerifyIP().Max)
+	authGuards.registerIP = NewSlidingWindow(Cfg.RegisterIP().WindowMS, Cfg.RegisterIP().Max)
+	authGuards.userFailures = NewFailureCooldown(Cfg.LoginFailMax, Cfg.LoginFailCooldown)
+	authGuards.ipFailures = NewFailureCooldown(Cfg.LoginFailMaxIP, Cfg.LoginFailCooldown)
 }
+
+// ResetAuthGuards clears login/registration limits (tests, admin).
+func ResetAuthGuards() { initAuth() }
 
 func sha256Hex(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
 }
 
-// HashLoginCode mirrors auth.hash_login_code (HMAC with the master key).
-func HashLoginCode(email, code string) (string, error) {
-	keyText, err := ReadMasterKey()
+// ---------------------------------------------------------------- passwords
+
+// HashPassword returns "pbkdf2_sha256$<iterations>$<salt>$<hash>".
+func HashPassword(password string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key, err := pbkdf2.Key(sha256.New, password, salt, pbkdf2Iterations, 32)
 	if err != nil {
 		return "", err
 	}
-	key, err := base64.StdEncoding.DecodeString(keyText)
-	if err != nil {
-		return "", err
-	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(email + ":" + code))
-	return hex.EncodeToString(mac.Sum(nil)), nil
+	return fmt.Sprintf("%s$%d$%s$%s", pbkdf2Scheme, pbkdf2Iterations,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
 
-// NormalizeEmail mirrors auth.normalize_email.
-func NormalizeEmail(email string) (string, error) {
-	value := strings.ToLower(pyStrip(email))
-	if !emailRE.MatchString(value) {
-		return "", BadRequest("邮箱格式不正确")
+// dummyHash keeps the timing of unknown-user logins close to real ones.
+var dummyHash = sync.OnceValue(func() string {
+	h, _ := HashPassword("not-a-real-password")
+	return h
+})
+
+// CheckPassword verifies a password against a stored hash.
+func CheckPassword(password, stored string) bool {
+	parts := strings.Split(stored, "$")
+	if len(parts) != 4 || parts[0] != pbkdf2Scheme {
+		return false
 	}
-	if pyjson.Len(value) > 254 {
-		return "", BadRequest("邮箱过长")
+	iterations, err := strconv.Atoi(parts[1])
+	if err != nil || iterations < 1 || iterations > 10_000_000 {
+		return false
 	}
-	return value, nil
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[2])
+	want, err2 := base64.RawStdEncoding.DecodeString(parts[3])
+	if err1 != nil || err2 != nil || len(want) == 0 {
+		return false
+	}
+	got, err := pbkdf2.Key(sha256.New, password, salt, iterations, len(want))
+	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-func assertEmailAllowed(email string) error {
-	if len(Cfg.AllowedEmails) == 0 {
-		return nil
+func validatePassword(password string) error {
+	if n := pyjson.Len(password); n < passwordMinLen || n > passwordMaxLen {
+		return BadRequest(fmt.Sprintf("密码长度需为 %d-%d 位", passwordMinLen, passwordMaxLen))
 	}
-	for _, allowed := range Cfg.AllowedEmails {
-		if allowed == email {
-			return nil
-		}
-	}
-	return Forbidden("该邮箱不在允许名单内，无法登录")
+	return nil
 }
 
-// AllowlistEnabled mirrors auth.allowlist_enabled.
-func AllowlistEnabled() bool { return len(Cfg.AllowedEmails) > 0 }
+func validateUsername(raw string) (string, error) {
+	name := NormalizeUsername(raw)
+	if !usernamePattern.MatchString(name) {
+		return "", BadRequest("用户名需为 3-32 位小写字母、数字、下划线、点或短横线，且不能以点或短横线开头")
+	}
+	return name, nil
+}
 
-// IsAdminEmail reports whether the address may open the admin panel.
-func IsAdminEmail(email string) bool {
-	for _, admin := range Cfg.AdminEmails {
-		if admin == email {
+// RandomPassword makes a readable temporary password (admin reset).
+func RandomPassword() string {
+	raw := randomFrom("abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789", 12)
+	return raw[:4] + "-" + raw[4:8] + "-" + raw[8:]
+}
+
+// IsAdmin reports whether the username may open the admin panel.
+func IsAdmin(username string) bool {
+	for _, admin := range Cfg.AdminUsers {
+		if admin == username {
 			return true
 		}
 	}
 	return false
 }
 
-func enforce(limiter *SlidingWindow, key, message string) error {
-	if v := limiter.Take(key); !v.OK {
-		return RateLimited(fmt.Sprintf("%s，请 %d 秒后再试", message, v.RetryAfterSec), v.RetryAfterSec)
-	}
-	return nil
-}
+// ---------------------------------------------------------------- register / login
 
-func randomCode() string {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		panic(err)
-	}
-	return fmt.Sprintf("%06d", n.Int64())
-}
-
-// RequestLoginCode mirrors auth.request_login_code.
-func RequestLoginCode(email, ip string) (MailResult, error) {
-	normalized, err := NormalizeEmail(email)
-	if err != nil {
-		return MailResult{}, err
-	}
-	if err := assertEmailAllowed(normalized); err != nil {
-		return MailResult{}, err
-	}
-	if err := enforce(authLimiters.requestIP, ip, "请求过于频繁"); err != nil {
-		return MailResult{}, err
-	}
-	code := randomCode()
-	codeHash, err := HashLoginCode(normalized, code)
-	if err != nil {
-		return MailResult{}, err
-	}
-	var codeID int64
-	err = DB.Tx(func(q *Q) error {
-		now := LocalNow(Cfg.TZ)
-		if previous, ok := q.LatestCodeRequest(normalized); ok {
-			prev, perr := ParseLocal(previous)
-			if perr == nil {
-				elapsed := now.Sub(prev).Seconds()
-				if elapsed < float64(Cfg.CodeCooldownSeconds) {
-					wait := pyRound(float64(Cfg.CodeCooldownSeconds) - elapsed)
-					if wait < 1 {
-						wait = 1
-					}
-					return RateLimited(fmt.Sprintf("请求过于频繁，请 %d 秒后再试", wait), wait)
-				}
-			}
-		}
-		dayAgo := ToLocalISO(now.Add(-24 * time.Hour))
-		if q.CountRecentCodes(normalized, dayAgo) >= int64(Cfg.LoginCodeDailyMax) {
-			return RateLimited(fmt.Sprintf("该邮箱 24 小时内最多请求 %d 次验证码，请稍后再试", Cfg.LoginCodeDailyMax), 3600)
-		}
-		codeID = q.InsertLoginCode(normalized, codeHash,
-			ToLocalISO(now.Add(time.Duration(Cfg.CodeMinutes)*time.Minute)), ToLocalISO(now))
-		return nil
-	})
-	if err != nil {
-		return MailResult{}, err
-	}
-	result, err := SendLoginCode(normalized, code)
-	if err != nil {
-		DB.Q().DeleteLoginCode(codeID) // 发送失败时撤销验证码。
-		return MailResult{}, err
-	}
-	return result, nil
-}
-
-// VerifyResult mirrors auth.VerifyResult.
-type VerifyResult struct {
+// AuthResult is the outcome of a register or login attempt.
+type AuthResult struct {
 	OK     bool
 	User   *User
 	Token  string
 	Reason string
 }
 
-// errVerifyReason aborts the login transaction with a user-facing reason.
-type errVerifyReason struct{ reason string }
+// errAuthReason aborts the registration transaction with a user-facing reason.
+type errAuthReason struct{ reason string }
 
-func (e errVerifyReason) Error() string { return e.reason }
+func (e errAuthReason) Error() string { return e.reason }
 
-// VerifyLoginCode mirrors auth.verify_login_code; registerCode is the
-// Go port's sign-up gate (required for new, non-admin users).
-func VerifyLoginCode(email, code, ip, userAgent, registerCode string) (VerifyResult, error) {
-	normalized, err := NormalizeEmail(email)
+// Register creates a user (consuming a register code when required) and
+// signs it in.
+func Register(username, password, registerCode, ip, userAgent string) (AuthResult, error) {
+	name, err := validateUsername(username)
 	if err != nil {
-		return VerifyResult{}, err
+		return AuthResult{}, err
 	}
-	if err := assertEmailAllowed(normalized); err != nil {
-		return VerifyResult{}, err
+	if err := validatePassword(password); err != nil {
+		return AuthResult{}, err
 	}
-	if err := enforce(authLimiters.verifyIP, ip, "尝试过于频繁"); err != nil {
-		return VerifyResult{}, err
+	if v := authGuards.registerIP.Take(ip); !v.OK {
+		return AuthResult{}, RateLimited(fmt.Sprintf("注册过于频繁，请 %d 秒后再试", v.RetryAfterSec), v.RetryAfterSec)
 	}
-	row := DB.Q().LatestLoginCode(normalized)
-	if row == nil {
-		return VerifyResult{Reason: "请先获取验证码"}, nil
+	hash, err := HashPassword(password)
+	if err != nil {
+		return AuthResult{}, err
 	}
-	nowText := ToLocalISO(LocalNow(Cfg.TZ))
-	if nowText > row.ExpiresAt {
-		return VerifyResult{Reason: "验证码已过期，请重新获取"}, nil
-	}
-	if row.Attempts >= maxCodeAttempts {
-		return VerifyResult{Reason: "尝试次数过多，请重新获取验证码"}, nil
-	}
-	provided := pyStrip(code)
-	actual := ""
-	if sixDigits.MatchString(provided) {
-		if actual, err = HashLoginCode(normalized, provided); err != nil {
-			return VerifyResult{}, err
-		}
-	}
-	if !hmac.Equal([]byte(actual), []byte(row.CodeHash)) {
-		DB.Q().BumpCodeAttempts(row.ID)
-		return VerifyResult{Reason: "验证码不正确"}, nil
-	}
-
 	now := LocalNow(Cfg.TZ)
+	nowText := ToLocalISO(now)
 	var user *User
 	var token string
-	// 原子完成验证码消费、注册码核销、用户创建和会话创建
 	err = DB.Tx(func(q *Q) error {
-		if !q.ConsumeLoginCode(row.ID, maxCodeAttempts) {
-			return errVerifyReason{"验证码已被使用，请重新获取"}
+		if q.FindUserByUsername(name) != nil {
+			return errAuthReason{"该用户名已被注册"}
 		}
-		existing := q.FindUserByEmail(normalized)
 		var codeID int64
-		if existing == nil && Cfg.RequireRegisterCode && !IsAdminEmail(normalized) {
+		if Cfg.RequireRegisterCode {
 			id, reason := q.claimRegisterCode(registerCode, nowText)
 			if reason != "" {
-				return errVerifyReason{reason}
+				return errAuthReason{reason}
 			}
 			codeID = id
 		}
-		created := false
-		user, created = q.UpsertUser(normalized, nowText)
-		if created && codeID != 0 {
-			q.RecordRegisterCodeUse(codeID, user.ID, normalized, ip, nowText)
+		if user = q.InsertUser(name, hash, nowText); user == nil {
+			return errAuthReason{"该用户名已被注册"}
+		}
+		if codeID != 0 {
+			q.RecordRegisterCodeUse(codeID, user.ID, name, ip, nowText)
 		}
 		token = insertSession(q, user.ID, now, userAgent)
 		return nil
 	})
-	var reason errVerifyReason
+	var reason errAuthReason
 	if errors.As(err, &reason) {
-		return VerifyResult{Reason: reason.reason}, nil
+		return AuthResult{Reason: reason.reason}, nil
 	}
 	if err != nil {
-		return VerifyResult{}, err
+		return AuthResult{}, err
 	}
-	if user.LastLoginAt == nil {
-		logInfo("auth.user_registered", "user_id", user.ID, "email", normalized, "ip", ip)
-	}
-	return VerifyResult{OK: true, User: user, Token: token}, nil
+	logInfo("auth.user_registered", "user_id", user.ID, "username", name, "ip", ip)
+	return AuthResult{OK: true, User: user, Token: token}, nil
 }
+
+func loginBlocked(name, ip string) error {
+	wait := authGuards.ipFailures.BlockedFor(ip)
+	if name != "" {
+		wait = max(wait, authGuards.userFailures.BlockedFor(name))
+	}
+	if wait > 0 {
+		return RateLimited(fmt.Sprintf("登录失败次数过多，请 %d 秒后再试", wait), wait)
+	}
+	return nil
+}
+
+// Login checks a username/password pair and creates a session.
+func Login(username, password, ip, userAgent string) (AuthResult, error) {
+	name := NormalizeUsername(username)
+	if name == "" || password == "" {
+		return AuthResult{Reason: "请输入用户名和密码"}, nil
+	}
+	if pyjson.Len(password) > passwordMaxLen || pyjson.Len(name) > 254 {
+		return AuthResult{Reason: badLoginMessage}, nil
+	}
+	if err := loginBlocked(name, ip); err != nil {
+		return AuthResult{}, err
+	}
+	user := DB.Q().FindUserByUsername(name)
+	switch {
+	case user == nil:
+		CheckPassword(password, dummyHash())
+	case user.PasswordHash == "":
+		CheckPassword(password, dummyHash())
+		return AuthResult{Reason: noPasswordMessage}, nil
+	case CheckPassword(password, user.PasswordHash):
+		authGuards.userFailures.Clear(name)
+		token := CreateSession(user.ID, userAgent)
+		logInfo("auth.login", "user_id", user.ID, "ip", ip)
+		return AuthResult{OK: true, User: user, Token: token}, nil
+	}
+	count := authGuards.userFailures.RecordFailure(name)
+	authGuards.ipFailures.RecordFailure(ip)
+	var userID any
+	if user != nil {
+		userID = user.ID
+	}
+	logWarning("auth.login_failed", "user_id", userID, "username", name, "ip", ip, "failures", count)
+	return AuthResult{Reason: badLoginMessage}, nil
+}
+
+// ChangePassword lets a signed-in user replace their password; other
+// sessions are signed out.
+func ChangePassword(user *User, current, next, keepToken string) error {
+	if err := loginBlocked(user.Username, ""); err != nil {
+		return err
+	}
+	fresh := DB.Q().FindUserByID(user.ID)
+	if fresh == nil {
+		return Unauthorized()
+	}
+	if fresh.PasswordHash != "" && !CheckPassword(current, fresh.PasswordHash) {
+		authGuards.userFailures.RecordFailure(fresh.Username)
+		return BadRequest("当前密码不正确")
+	}
+	if err := validatePassword(next); err != nil {
+		return err
+	}
+	hash, err := HashPassword(next)
+	if err != nil {
+		return err
+	}
+	_ = DB.Tx(func(q *Q) error {
+		q.SetPasswordHash(fresh.ID, hash)
+		q.exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", fresh.ID, sha256Hex(keepToken))
+		return nil
+	})
+	logInfo("auth.password_changed", "user_id", fresh.ID)
+	return nil
+}
+
+// ResetPassword sets a new password for a user and signs out all sessions.
+func ResetPassword(userID int64, password string) error {
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	var found bool
+	_ = DB.Tx(func(q *Q) error {
+		found = q.SetPasswordHash(userID, hash)
+		q.exec("DELETE FROM sessions WHERE user_id = ?", userID)
+		return nil
+	})
+	if !found {
+		return NewAppError("用户不存在", 404, true)
+	}
+	if u := DB.Q().FindUserByID(userID); u != nil {
+		authGuards.userFailures.Clear(u.Username)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- sessions
 
 func tokenURLSafe(n int) string {
 	buf := make([]byte, n)
