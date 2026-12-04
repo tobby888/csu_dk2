@@ -31,6 +31,7 @@ var additiveColumnDDL = map[string]string{
 	"accounts.not_before":    "TEXT",
 	"accounts.lx":            "TEXT NOT NULL DEFAULT ''",
 	"verifications.dklb":     "TEXT NOT NULL DEFAULT 'PA'",
+	"users.password_hash":    "TEXT NOT NULL DEFAULT ''",
 }
 
 // dbPanic carries a database failure up to the request / job boundary,
@@ -446,12 +447,14 @@ func (s *Store) EnsureSchema() error { return s.ensureSchema() }
 
 // ---------------------------------------------------------------- rows
 
-// User mirrors a users row.
+// User mirrors a users row. The login name lives in the legacy "email"
+// column so databases of the Python version keep working.
 type User struct {
-	ID          int64
-	Email       string
-	CreatedAt   string
-	LastLoginAt *string
+	ID           int64
+	Username     string
+	CreatedAt    string
+	LastLoginAt  *string
+	PasswordHash string
 }
 
 // Account mirrors an accounts row; secret columns are decrypted only when
@@ -603,7 +606,7 @@ func sealFields(fields map[string]any) (map[string]any, error) {
 func scanUser(r *sql.Rows) (*User, error) {
 	u := &User{}
 	var last sql.NullString
-	if err := r.Scan(&u.ID, &u.Email, &u.CreatedAt, &last); err != nil {
+	if err := r.Scan(&u.ID, &u.Username, &u.CreatedAt, &last, &u.PasswordHash); err != nil {
 		return nil, err
 	}
 	if last.Valid {
@@ -614,7 +617,7 @@ func scanUser(r *sql.Rows) (*User, error) {
 
 func (q *Q) user(where string, args ...any) *User {
 	var out *User
-	q.rows("SELECT id, email, created_at, last_login_at FROM users "+where, args, func(r *sql.Rows) error {
+	q.rows("SELECT id, email, created_at, last_login_at, password_hash FROM users "+where, args, func(r *sql.Rows) error {
 		u, err := scanUser(r)
 		if err == nil && out == nil {
 			out = u
@@ -624,86 +627,37 @@ func (q *Q) user(where string, args ...any) *User {
 	return out
 }
 
-func (q *Q) FindUserByEmail(email string) *User { return q.user("WHERE email = ?", email) }
-func (q *Q) FindUserByID(id int64) *User        { return q.user("WHERE id = ?", id) }
+func (q *Q) FindUserByUsername(username string) *User { return q.user("WHERE email = ?", username) }
+func (q *Q) FindUserByID(id int64) *User              { return q.user("WHERE id = ?", id) }
 
-// UpsertUser mirrors db.upsert_user; created reports whether it was inserted.
-func (q *Q) UpsertUser(email, createdAt string) (*User, bool) {
-	if existing := q.FindUserByEmail(email); existing != nil {
-		return existing, false
+// InsertUser creates a user; it returns nil when the name is already taken.
+func (q *Q) InsertUser(username, passwordHash, createdAt string) *User {
+	if _, err := q.execErr("INSERT INTO users (email, created_at, password_hash) VALUES (?, ?, ?)",
+		username, createdAt, passwordHash); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil
+		}
+		panic(dbPanic{err})
 	}
-	q.exec("INSERT INTO users (email, created_at) VALUES (?, ?)", email, createdAt)
-	created := q.FindUserByEmail(email)
+	created := q.FindUserByUsername(username)
 	if created == nil {
-		panic(dbPanic{fmt.Errorf("创建用户失败：%s", email)})
+		panic(dbPanic{fmt.Errorf("创建用户失败：%s", username)})
 	}
-	return created, true
+	return created
+}
+
+// SetPasswordHash replaces a user's password hash.
+func (q *Q) SetPasswordHash(userID int64, hash string) bool {
+	return affected(q.exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID)) > 0
 }
 
 func (q *Q) TouchUserLogin(userID int64, moment string) {
 	q.exec("UPDATE users SET last_login_at = ? WHERE id = ?", moment, userID)
 }
 
-// ---------------------------------------------------------------- login codes
-
-// LoginCode mirrors a login_codes row.
-type LoginCode struct {
-	ID        int64
-	Email     string
-	CodeHash  string
-	ExpiresAt string
-	Used      int64
-	Attempts  int64
-	CreatedAt string
-}
-
-func (q *Q) InsertLoginCode(email, codeHash, expiresAt, createdAt string) int64 {
-	res := q.exec("INSERT INTO login_codes (email, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?)",
-		email, codeHash, expiresAt, createdAt)
-	id, err := res.LastInsertId()
-	check(err)
-	return id
-}
-
-func (q *Q) DeleteLoginCode(id int64) bool {
-	return affected(q.exec("DELETE FROM login_codes WHERE id = ?", id)) > 0
-}
-
+// PurgeCodesOlderThan clears the legacy email login codes table.
 func (q *Q) PurgeCodesOlderThan(cutoff string) int64 {
 	return affected(q.exec("DELETE FROM login_codes WHERE created_at <= ?", cutoff))
-}
-
-func (q *Q) CountRecentCodes(email, since string) int64 {
-	return q.count("SELECT COUNT(*) AS count FROM login_codes WHERE email = ? AND created_at >= ?", email, since)
-}
-
-func (q *Q) LatestLoginCode(email string) *LoginCode {
-	var out *LoginCode
-	q.rows("SELECT id, email, code_hash, expires_at, used, attempts, created_at FROM login_codes WHERE email = ? AND used = 0 ORDER BY id DESC LIMIT 1",
-		[]any{email}, func(r *sql.Rows) error {
-			c := &LoginCode{}
-			err := r.Scan(&c.ID, &c.Email, &c.CodeHash, &c.ExpiresAt, &c.Used, &c.Attempts, &c.CreatedAt)
-			out = c
-			return err
-		})
-	return out
-}
-
-// LatestCodeRequest returns created_at of the newest code ("" when none).
-func (q *Q) LatestCodeRequest(email string) (string, bool) {
-	var out string
-	found := false
-	q.rows("SELECT created_at FROM login_codes WHERE email = ? ORDER BY id DESC LIMIT 1", []any{email},
-		func(r *sql.Rows) error { found = true; return r.Scan(&out) })
-	return out, found
-}
-
-func (q *Q) BumpCodeAttempts(id int64) {
-	q.exec("UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?", id)
-}
-
-func (q *Q) ConsumeLoginCode(id int64, maxAttempts int) bool {
-	return affected(q.exec("UPDATE login_codes SET used = 1 WHERE id = ? AND used = 0 AND attempts < ?", id, maxAttempts)) == 1
 }
 
 // ---------------------------------------------------------------- sessions
@@ -890,50 +844,11 @@ func (q *Q) PurgeVerifications(cutoff string) int64 {
 
 func (q *Q) ClearVerifications() int64 { return affected(q.exec("DELETE FROM verifications")) }
 
-// ---------------------------------------------------------------- credential notices
+// ---------------------------------------------------------------- legacy notices
 
-// CredentialNotice mirrors a credential_notices row.
-type CredentialNotice struct {
-	AccountID int64
-	Attempts  int64
-	NextAt    string
-}
-
-func (q *Q) credentialNotices(query string, args ...any) []*CredentialNotice {
-	var out []*CredentialNotice
-	q.rows(query, args, func(r *sql.Rows) error {
-		n := &CredentialNotice{}
-		err := r.Scan(&n.AccountID, &n.Attempts, &n.NextAt)
-		out = append(out, n)
-		return err
-	})
-	return out
-}
-
-func (q *Q) QueueCredentialNotice(accountID int64, nextAt string) {
-	q.exec(`INSERT INTO credential_notices (account_id, next_at) VALUES (?, ?)
-             ON CONFLICT(account_id) DO NOTHING`, accountID, nextAt)
-}
-
-func (q *Q) GetCredentialNotice(accountID int64) *CredentialNotice {
-	list := q.credentialNotices("SELECT account_id, attempts, next_at FROM credential_notices WHERE account_id = ?", accountID)
-	if len(list) == 0 {
-		return nil
-	}
-	return list[0]
-}
-
-func (q *Q) DueCredentialNotices(now string, maxAttempts, limit int) []*CredentialNotice {
-	return q.credentialNotices(`SELECT account_id, attempts, next_at FROM credential_notices WHERE next_at <= ? AND attempts < ?
-                   ORDER BY next_at, account_id LIMIT ?`, now, maxAttempts, limit)
-}
-
-func (q *Q) AttemptCredentialNotice(accountID int64, nextAt string) {
-	q.exec("UPDATE credential_notices SET attempts = attempts + 1, next_at = ? WHERE account_id = ?", nextAt, accountID)
-}
-
-func (q *Q) DeleteCredentialNotice(accountID int64) {
-	q.exec("DELETE FROM credential_notices WHERE account_id = ?", accountID)
+// PurgeLegacyNotices clears the email notice queues of the Python version.
+func (q *Q) PurgeLegacyNotices() int64 {
+	return affected(q.exec("DELETE FROM credential_notices")) + affected(q.exec("DELETE FROM schedule_notices"))
 }
 
 // ---------------------------------------------------------------- accounts
@@ -965,16 +880,15 @@ type NotificationTarget struct {
 	AuthError   string
 	Enabled     int64
 	UserID      int64
-	Email       string
 }
 
 func (q *Q) GetAccountNotificationTarget(accountID int64) *NotificationTarget {
 	var out *NotificationTarget
-	q.rows(`SELECT a.csu_username, a.auth_error, a.enabled, a.user_id, u.email
-           FROM accounts a JOIN users u ON u.id = a.user_id
+	q.rows(`SELECT a.csu_username, a.auth_error, a.enabled, a.user_id
+           FROM accounts a
            WHERE a.id = ?`, []any{accountID}, func(r *sql.Rows) error {
 		t := &NotificationTarget{}
-		err := r.Scan(&t.CsuUsername, &t.AuthError, &t.Enabled, &t.UserID, &t.Email)
+		err := r.Scan(&t.CsuUsername, &t.AuthError, &t.Enabled, &t.UserID)
 		out = t
 		return err
 	})
@@ -994,14 +908,8 @@ func (q *Q) SetAuthError(accountID int64, kind string) bool {
 		panic(dbPanic{fmt.Errorf("%s is not a valid AuthError", pyReprStr(kind))})
 	}
 	var n int64
-	_ = q.Tx(func(tx *Q) error {
-		n = affected(tx.exec(`UPDATE accounts SET auth_error = ?, updated_at = ?
+	n = affected(q.exec(`UPDATE accounts SET auth_error = ?, updated_at = ?
                 WHERE id = ?`, kind, nowISO(), accountID))
-		if kind != AuthBadCredentials {
-			tx.DeleteCredentialNotice(accountID)
-		}
-		return nil
-	})
 	return n > 0
 }
 
@@ -1060,13 +968,7 @@ func (q *Q) UpdateAccount(accountID int64, fields map[string]any) {
 		args = append(args, sealed[k])
 	}
 	args = append(args, accountID)
-	_ = q.Tx(func(tx *Q) error {
-		tx.exec("UPDATE accounts SET "+strings.Join(assignments, ", ")+" WHERE id = ?", args...)
-		if v, ok := fields["auth_error"]; ok && v != AuthBadCredentials {
-			tx.DeleteCredentialNotice(accountID)
-		}
-		return nil
-	})
+	q.exec("UPDATE accounts SET "+strings.Join(assignments, ", ")+" WHERE id = ?", args...)
 }
 
 func (q *Q) DeleteAccount(userID, accountID int64) bool {
@@ -1109,61 +1011,7 @@ func (q *Q) HeartbeatSchedulerLease(owner, now string) bool {
 	return affected(q.exec("UPDATE scheduler_lease SET heartbeat_at = ? WHERE id = 1 AND owner = ?", now, owner)) == 1
 }
 
-// DeleteUser cascades to accounts, sessions and records (e2e cleanup).
-func (q *Q) DeleteUser(email string) {
-	q.exec("DELETE FROM users WHERE email = ?", email)
-}
-
-// ---------------------------------------------------------------- schedule notices
-
-// ScheduleNotice mirrors a schedule_notices row.
-type ScheduleNotice struct {
-	AccountID    int64
-	NotBefore    string
-	CheckinStart string
-	CheckinEnd   string
-	Attempts     int64
-	NextAt       string
-}
-
-func (q *Q) scheduleNotices(query string, args ...any) []*ScheduleNotice {
-	var out []*ScheduleNotice
-	q.rows(query, args, func(r *sql.Rows) error {
-		n := &ScheduleNotice{}
-		err := r.Scan(&n.AccountID, &n.NotBefore, &n.CheckinStart, &n.CheckinEnd, &n.Attempts, &n.NextAt)
-		out = append(out, n)
-		return err
-	})
-	return out
-}
-
-const scheduleNoticeCols = "account_id, not_before, checkin_start, checkin_end, attempts, next_at"
-
-func (q *Q) QueueScheduleNotice(accountID int64, notBefore, start, end string) {
-	q.exec(`INSERT INTO schedule_notices (account_id, not_before, checkin_start, checkin_end, next_at)
-             VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET
-             not_before=excluded.not_before, checkin_start=excluded.checkin_start,
-             checkin_end=excluded.checkin_end, attempts=0, next_at=excluded.next_at`,
-		accountID, notBefore, start, end, nowISO())
-}
-
-func (q *Q) DueScheduleNotices(now string, maxAttempts, limit int) []*ScheduleNotice {
-	return q.scheduleNotices("SELECT "+scheduleNoticeCols+` FROM schedule_notices WHERE next_at <= ? OR attempts >= ?
-                   ORDER BY next_at, account_id LIMIT ?`, now, maxAttempts, limit)
-}
-
-func (q *Q) GetScheduleNotice(accountID int64) *ScheduleNotice {
-	list := q.scheduleNotices("SELECT "+scheduleNoticeCols+" FROM schedule_notices WHERE account_id = ?", accountID)
-	if len(list) == 0 {
-		return nil
-	}
-	return list[0]
-}
-
-func (q *Q) AttemptScheduleNotice(accountID int64, nextAt string) {
-	q.exec("UPDATE schedule_notices SET attempts = attempts + 1, next_at = ? WHERE account_id = ?", nextAt, accountID)
-}
-
-func (q *Q) DeleteScheduleNotice(accountID int64) {
-	q.exec("DELETE FROM schedule_notices WHERE account_id = ?", accountID)
+// DeleteUser cascades to accounts, sessions and records.
+func (q *Q) DeleteUser(username string) {
+	q.exec("DELETE FROM users WHERE email = ?", username)
 }

@@ -77,9 +77,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  email         TEXT NOT NULL UNIQUE,
+  email         TEXT NOT NULL UNIQUE, -- Go 版：登录用户名（沿用 email 列名以兼容旧库）
   created_at    TEXT NOT NULL,
-  last_login_at TEXT
+  last_login_at TEXT,
+  password_hash TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_accounts_auth_error ON accounts(auth_error);
 CREATE INDEX IF NOT EXISTS idx_accounts_username ON accounts(csu_username);
