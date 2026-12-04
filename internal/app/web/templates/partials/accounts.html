@@ -1,0 +1,65 @@
+{{define "partials/accounts.html"}}<section class="card" id="accounts-card"
+         hx-get="/ui/accounts?open={{idOrEmpty .open_id}}" hx-trigger="every 30s" hx-swap="outerHTML">
+  <h2>账号列表</h2>
+  <div class="table-wrap">
+    <table class="accounts">
+      <thead>
+        <tr><th>学号</th><th>账号状态</th><th>自动打卡</th><th>不早于</th><th>今日结果</th><th>楼栋</th><th></th></tr>
+      </thead>
+      <tbody>
+      {{range .rows}}{{$a := .Raw}}{{$open := eq $.open_id $a.ID}}
+        <tr class="account{{if $open}} is-open{{end}}">
+          <td class="mono" data-label="学号">{{$a.CsuUsername}}</td>
+          <td class="{{.Status.Cls}}" data-label="账号状态">{{.Status.Label}}</td>
+          <td data-label="自动打卡">
+            <button class="check" role="checkbox" aria-checked="{{if $a.Enabled}}true{{else}}false{{end}}"
+                    aria-label="自动打卡"
+                    title="{{if $a.Enabled}}点击关闭自动打卡{{else}}点击开启自动打卡{{end}}"
+                    hx-post="/ui/accounts/{{$a.ID}}/toggle?open={{idOrEmpty $.open_id}}" hx-target="#accounts-card" hx-swap="outerHTML">
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M1.5 6.5 4.5 9.5 10.5 2.5" fill="none" stroke="currentColor" stroke-width="2"/>
+              </svg>
+            </button>
+          </td>
+          <td class="mono" data-label="不早于">{{if $open}}
+            <span>{{or (deref $a.NotBefore) "--:--"}}</span>
+            <input type="time" name="notBefore" value="{{deref $a.NotBefore}}" aria-label="不早于"
+                   id="not-before-{{$a.ID}}" class="hidden"
+                   hx-post="/ui/accounts/{{$a.ID}}/not-before?open={{$a.ID}}" hx-trigger="change"
+                   hx-target="#accounts-card" hx-swap="outerHTML settle:0">
+          {{else}}{{or (deref $a.NotBefore) "--:--"}}{{end}}</td>
+          <td class="{{.Today.Cls}}" data-label="今日结果"{{if .Window}} title="打卡时段 {{.Window}}"{{end}}>{{.Today.Label}}</td>
+          <td data-label="楼栋"{{if not $a.Dkdz}} class="muted" title="学校按你申报的地址返回的楼栋名，首次打卡时自动补上"{{end}}>{{or $a.Dkdz "—"}}</td>
+          <td class="right">
+            <button class="plain manage" aria-expanded="{{if $open}}true{{else}}false{{end}}"
+                    hx-get="/ui/accounts?open={{if not $open}}{{$a.ID}}{{end}}" hx-target="#accounts-card" hx-swap="outerHTML">
+              {{if $open}}收起{{else}}管理{{end}}
+            </button>
+          </td>
+        </tr>
+        {{if $open}}{{$m := msgFor $.messages $a.ID}}
+        <tr class="actions-row" data-role="actions">
+          <td colspan="7">
+            <div class="actions">
+              <button type="button" class="plain" data-edit-time="not-before-{{$a.ID}}" aria-controls="not-before-{{$a.ID}}" aria-expanded="false">设置不早于</button>
+              <button class="plain" hx-post="/ui/accounts/{{$a.ID}}/run" hx-target="#accounts-card" hx-swap="outerHTML">立即打卡</button>
+              <button class="plain" hx-get="/ui/form?edit={{$a.ID}}" hx-target="#form-card"
+                    hx-swap="outerHTML show:top showTarget:body">编辑账号</button>
+              <button class="plain" hx-post="/ui/accounts/{{$a.ID}}/relogin" hx-target="#accounts-card" hx-swap="outerHTML">重新上号</button>
+              <button class="plain" hx-get="/ui/accounts/{{$a.ID}}/records" hx-target="#records-card"
+                    hx-swap="outerHTML show:top showTarget:#records-card">历史记录</button>
+              <button class="plain danger" hx-post="/ui/accounts/{{$a.ID}}/delete" hx-target="#accounts-card" hx-swap="outerHTML"
+                      hx-confirm="删除这个账号及其记录？">删除账号</button>
+            </div>
+            <p class="msg {{$m.Kind}}">{{$m.Text}}</p>
+          </td>
+        </tr>
+        {{end}}
+      {{else}}
+        <tr><td colspan="7" class="muted">还没有打卡账号，在上面添加一个。</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

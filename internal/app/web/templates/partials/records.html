@@ -1,0 +1,26 @@
+{{define "partials/records.html"}}<section class="card{{if not .records}} hidden{{end}}" id="records-card">
+  <button type="button" class="card-close" title="关闭" aria-label="关闭"
+          hx-get="/ui/records/close" hx-target="#records-card" hx-swap="outerHTML">
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+      <path d="M1 1 13 13M13 1 1 13" stroke="currentColor" stroke-width="2"/>
+    </svg>
+  </button>
+  <h2>历史记录 <span class="mono" id="records-title">{{if .account}}{{.account.CsuUsername}}{{end}}</span></h2>
+  <div class="table-wrap">
+    <table id="records">
+      <thead><tr><th>时间</th><th>结果</th><th>说明</th></tr></thead>
+      <tbody>
+      {{range .records}}
+        <tr>
+          <td class="mono"><span class="ts-full">{{fmtFull .RunAt}}</span><span class="ts-short">{{fmt .RunAt}}</span></td>
+          <td><span class="badge {{statusClass .Status}}">{{statusLabel .Status}}</span></td>
+          <td>{{deref .Message}}</td>
+        </tr>
+      {{else}}
+        <tr><td colspan="3" class="muted">暂无历史记录</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

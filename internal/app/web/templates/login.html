@@ -1,0 +1,10 @@
+{{define "title"}}登录 · 妙妙道具{{end}}
+{{define "body_class"}}center{{end}}
+{{define "content"}}
+<main class="card login">
+  <h1>妙妙道具</h1>
+  <p class="muted">登录后可托管某大学账号并自动打卡</p>
+  {{template "partials/login_form.html" .}}
+</main>
+<script src="/static/login.js"></script>
+{{end}}

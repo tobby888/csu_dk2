@@ -1,0 +1,29 @@
+{{define "title"}}赞赏记录 · 妙妙道具{{end}}
+{{define "body_class"}}donate{{end}}
+{{define "content"}}
+<section class="donors">
+  <h1 class="donors-title">赞赏记录</h1>
+  {{if .donors}}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th class="donor-order">转账单号</th><th class="donor-name">来自</th><th>留言</th><th class="donor-amount">金额（¥）</th></tr>
+      </thead>
+      <tbody>
+      {{range .donors}}
+        <tr>
+          <td class="mono donor-order">{{if .Order}}*{{.Order}}{{else}}-{{end}}</td>
+          <td class="donor-name"><span class="donor-name-text">{{or .Name "-"}}</span></td>
+          <td class="donor-remark">{{or .Remark "-"}}</td>
+          <td class="mono donor-amount">{{.Amount}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="muted donors-empty">暂无捐赠者</p>
+  {{end}}
+</section>
+{{end}}
+{{define "footer"}}{{end}}
