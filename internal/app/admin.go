@@ -13,7 +13,7 @@ import (
 )
 
 // Admin panel: server-rendered pages under /admin, visible only to the
-// addresses in CSU_DK_ADMIN_EMAILS. Actions are plain form POSTs that
+// usernames in CSU_DK_ADMINS. Actions are plain form POSTs that
 // redirect back (303) with a flash message in the query string.
 
 var adminPages = []string{"overview.html", "users.html", "user.html", "accounts.html", "records.html",
@@ -26,7 +26,7 @@ func adminGate(c *reqCtx) (*User, *response) {
 	if user == nil {
 		return nil, redirect("/", 303)
 	}
-	if !IsAdminEmail(user.Email) {
+	if !IsAdmin(user.Username) {
 		resp, err := renderAdmin(c, user, "forbidden.html", "", map[string]any{})
 		if err != nil {
 			panic(err)
@@ -38,7 +38,7 @@ func adminGate(c *reqCtx) (*User, *response) {
 }
 
 func renderAdmin(c *reqCtx, user *User, page, nav string, data map[string]any) (*response, error) {
-	data["admin_email"] = user.Email
+	data["admin_name"] = user.Username
 	data["nav"] = nav
 	data["flash"] = c.query("msg")
 	data["flash_kind"] = c.query("kind")
@@ -114,8 +114,6 @@ type AdminAccountView struct {
 	Online       bool
 	Verification *Verification
 	Records      []*Record
-	CredNotice   *CredentialNotice
-	SchedNotice  *ScheduleNotice
 }
 
 // LogView is one event log row prepared for display.
@@ -204,8 +202,6 @@ func adminAccountView(a *Account, owner string, verifications map[int64]*Verific
 		for _, r := range v.Records {
 			r.Message = ScrubOptional(r.Message)
 		}
-		v.CredNotice = q.GetCredentialNotice(a.ID)
-		v.SchedNotice = q.GetScheduleNotice(a.ID)
 	}
 	return v
 }
@@ -235,11 +231,11 @@ func configSummary() []KV {
 		{"调度间隔 / 每轮打卡数", fmt.Sprintf("%d 秒 / %d 个", Cfg.SchedulerInterval, Cfg.CheckinPerTick)},
 		{"维护间隔", fmt.Sprintf("%d 秒", Cfg.MaintenanceInterval)},
 		{"坐标抖动", fmt.Sprintf("%d 米", Cfg.CheckinJitterMeters)},
-		{"邮件服务", yes(MailerEnabled())},
 		{"验证码识别（OCR）", yes(OCRAvailable())},
 		{"注册需要注册码", yes(Cfg.RequireRegisterCode)},
-		{"管理员", join(Cfg.AdminEmails)},
-		{"邮箱白名单", join(Cfg.AllowedEmails)},
+		{"管理员", join(Cfg.AdminUsers)},
+		{"每 IP 每日注册上限", fmt.Sprintf("%d 次", Cfg.RegisterDailyMax)},
+		{"登录失败上限（用户 / IP）", fmt.Sprintf("%d / %d 次，冷却 %d 秒", Cfg.LoginFailMax, Cfg.LoginFailMaxIP, Cfg.LoginFailCooldown)},
 		{"每人最多账号 / 会话", fmt.Sprintf("%d / %d", Cfg.MaxAccountsPerUser, Cfg.MaxSessionsPerUser)},
 		{"会话有效期", fmt.Sprintf("%d 天", Cfg.SessionDays)},
 		{"记录 / 日志保留", fmt.Sprintf("%d 天 / %d 天", Cfg.RecordRetentionDays, Cfg.EventLogRetentionDays)},
@@ -258,6 +254,7 @@ func registerAdmin(rt *router) {
 	rt.add("GET", "/admin/users/{user_id}", adminUser)
 	rt.add("POST", "/admin/users/{user_id}/revoke-sessions", adminRevokeSessions)
 	rt.add("POST", "/admin/users/{user_id}/delete", adminDeleteUser)
+	rt.add("POST", "/admin/users/{user_id}/reset-password", adminResetPassword)
 	rt.add("GET", "/admin/accounts", adminAccounts)
 	rt.add("POST", "/admin/accounts/{account_id}/toggle", adminToggleAccount)
 	rt.add("POST", "/admin/accounts/{account_id}/run", adminRunAccount)
@@ -375,6 +372,12 @@ func adminUser(c *reqCtx) (*response, error) {
 	if deny != nil {
 		return deny, nil
 	}
+	return adminUserPage(c, admin, id, nil)
+}
+
+// adminUserPage renders the user detail; extra carries one-off values such as
+// a freshly reset password (never put into a URL).
+func adminUserPage(c *reqCtx, admin *User, id int64, extra map[string]any) (*response, error) {
 	q := DB.Q()
 	target := q.FindUserByID(id)
 	if target == nil {
@@ -383,7 +386,7 @@ func adminUser(c *reqCtx) (*response, error) {
 	verifications := q.AllVerifications()
 	var accounts []AdminAccountView
 	for _, a := range q.ListAccounts(id) {
-		accounts = append(accounts, adminAccountView(a, target.Email, verifications, true))
+		accounts = append(accounts, adminAccountView(a, target.Username, verifications, true))
 	}
 	nowText := nowISO()
 	type sessionView struct {
@@ -399,15 +402,41 @@ func adminUser(c *reqCtx) (*response, error) {
 	for _, row := range q.EventLogs(EventLogFilter{UserID: id, Limit: 100}) {
 		logs = append(logs, logView(row))
 	}
-	return renderAdmin(c, admin, "user.html", "users", map[string]any{
-		"target":    target,
-		"is_admin":  IsAdminEmail(target.Email),
-		"is_self":   target.ID == admin.ID,
-		"accounts":  accounts,
-		"sessions":  sessions,
-		"code_uses": q.RegisterCodeUses(0, id),
-		"logs":      logs,
-	})
+	data := map[string]any{
+		"target":       target,
+		"is_admin":     IsAdmin(target.Username),
+		"is_self":      target.ID == admin.ID,
+		"has_password": target.PasswordHash != "",
+		"accounts":     accounts,
+		"sessions":     sessions,
+		"code_uses":    q.RegisterCodeUses(0, id),
+		"logs":         logs,
+		"new_password": "",
+	}
+	for k, v := range extra {
+		data[k] = v
+	}
+	return renderAdmin(c, admin, "user.html", "users", data)
+}
+
+func adminResetPassword(c *reqCtx) (*response, error) {
+	id, err := c.intParam("user_id")
+	if err != nil {
+		return nil, err
+	}
+	admin, deny := adminGate(c)
+	if deny != nil {
+		return deny, nil
+	}
+	password := RandomPassword()
+	if err := ResetPassword(id, password); err != nil {
+		if app, ok := err.(*AppError); ok {
+			return adminRedirect("/admin/users", app.Message, "err"), nil
+		}
+		return nil, err
+	}
+	logInfo("admin.password_reset", "user_id", id, "by_user_id", admin.ID)
+	return adminUserPage(c, admin, id, map[string]any{"new_password": password})
 }
 
 func adminRevokeSessions(c *reqCtx) (*response, error) {
@@ -442,9 +471,9 @@ func adminDeleteUser(c *reqCtx) (*response, error) {
 		return adminRedirect(fmt.Sprintf("/admin/users/%d", id), "不能删除自己", "err"), nil
 	}
 	accounts := len(q.ListAccounts(id))
-	q.DeleteUser(target.Email)
+	q.DeleteUser(target.Username)
 	logInfo("admin.user_deleted", "user_id", id, "accounts", accounts, "by_user_id", admin.ID)
-	return adminRedirect("/admin/users", "已删除用户 "+target.Email, "ok"), nil
+	return adminRedirect("/admin/users", "已删除用户 "+target.Username, "ok"), nil
 }
 
 func adminAccounts(c *reqCtx) (*response, error) {
@@ -455,11 +484,11 @@ func adminAccounts(c *reqCtx) (*response, error) {
 	q := DB.Q()
 	search := strings.ToLower(pyStrip(c.query("q")))
 	state := c.query("state")
-	emails := q.UserEmails()
+	names := q.UserNames()
 	verifications := q.AllVerifications()
 	var rows []AdminAccountView
 	for _, a := range q.AllAccountsRaw() {
-		owner := emails[a.UserID]
+		owner := names[a.UserID]
 		if search != "" && !strings.Contains(strings.ToLower(a.CsuUsername), search) && !strings.Contains(owner, search) {
 			continue
 		}
@@ -643,7 +672,7 @@ func adminCreateCodes(c *reqCtx) (*response, error) {
 		e := ToLocalISO(LocalNow(Cfg.TZ).Add(time.Duration(days) * 24 * time.Hour))
 		expires = &e
 	}
-	codes := DB.Q().CreateRegisterCodes(count, maxUses, expires, note, admin.Email)
+	codes := DB.Q().CreateRegisterCodes(count, maxUses, expires, note, admin.Username)
 	var texts []string
 	for _, code := range codes {
 		texts = append(texts, code.Code)

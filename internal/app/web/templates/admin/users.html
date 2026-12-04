@@ -3,17 +3,18 @@
 <section class="card">
   <h2>用户 <span class="muted small">{{len .rows}} 个</span></h2>
   <form method="get" action="/admin/users" class="filters">
-    <input name="q" value="{{.q}}" placeholder="按邮箱搜索">
+    <input name="q" value="{{.q}}" placeholder="按用户名搜索">
     <button type="submit">搜索</button>
   </form>
   <div class="table-wrap">
     <table class="dense">
-      <thead><tr><th>ID</th><th>邮箱</th><th>注册时间</th><th>最近登录</th><th class="right">账号</th><th class="right">开启</th><th class="right">故障</th><th class="right">会话</th><th>注册码</th><th>最近打卡</th></tr></thead>
+      <thead><tr><th>ID</th><th>用户名</th><th>密码</th><th>注册时间</th><th>最近登录</th><th class="right">账号</th><th class="right">开启</th><th class="right">故障</th><th class="right">会话</th><th>注册码</th><th>最近打卡</th></tr></thead>
       <tbody>
       {{range .rows}}
         <tr>
           <td class="mono">{{.User.ID}}</td>
-          <td><a href="/admin/users/{{.User.ID}}">{{.User.Email}}</a>{{if .IsAdmin}} <span class="badge">管理员</span>{{end}}</td>
+          <td><a href="/admin/users/{{.User.ID}}">{{.User.Username}}</a>{{if .IsAdmin}} <span class="badge">管理员</span>{{end}}</td>
+          <td>{{if .HasPassword}}已设置{{else}}<span class="err">未设置</span>{{end}}</td>
           <td class="mono nowrap">{{fmtFull .User.CreatedAt}}</td>
           <td class="mono nowrap">{{fmtFull (deref .User.LastLoginAt)}}</td>
           <td class="mono right">{{.Accounts}}</td>
@@ -24,7 +25,7 @@
           <td class="mono nowrap">{{fmtFull .LastRunAt}}</td>
         </tr>
       {{else}}
-        <tr><td colspan="10" class="muted">没有用户</td></tr>
+        <tr><td colspan="11" class="muted">没有用户</td></tr>
       {{end}}
       </tbody>
     </table>

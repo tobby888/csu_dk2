@@ -1,16 +1,23 @@
-{{define "admintitle"}}用户 {{.target.Email}}{{end}}
+{{define "admintitle"}}用户 {{.target.Username}}{{end}}
 {{define "admincontent"}}
 {{$back := printf "/admin/users/%d" .target.ID}}
 <section class="card">
-  <h2>{{.target.Email}}{{if .is_admin}} <span class="badge">管理员</span>{{end}}</h2>
+  <h2>{{.target.Username}}{{if .is_admin}} <span class="badge">管理员</span>{{end}}</h2>
   <table class="kv">
     <tr><th>用户 ID</th><td class="mono">{{.target.ID}}</td></tr>
     <tr><th>注册时间</th><td class="mono">{{fmtFull .target.CreatedAt}}</td></tr>
     <tr><th>最近登录</th><td class="mono">{{fmtFull (deref .target.LastLoginAt)}}</td></tr>
     <tr><th>打卡账号</th><td>{{len .accounts}} 个</td></tr>
-    <tr><th>注册码</th><td>{{range .code_uses}}<span class="mono">{{.Code}}</span>（{{fmtFull .UsedAt}}，IP {{or .IP "—"}}） {{else}}—（管理员、旧用户或未启用注册码时注册）{{end}}</td></tr>
+    <tr><th>密码</th><td>{{if .has_password}}已设置{{else}}<span class="err">未设置（旧版邮箱用户），需重置密码后才能登录</span>{{end}}</td></tr>
+    <tr><th>注册码</th><td>{{range .code_uses}}<span class="mono">{{.Code}}</span>（{{fmtFull .UsedAt}}，IP {{or .IP "—"}}） {{else}}—（旧用户或未启用注册码时注册）{{end}}</td></tr>
   </table>
+  {{if .new_password}}
+  <p class="flash ok">已重置密码，新密码：<strong class="mono">{{.new_password}}</strong>（只显示这一次，请转交用户并提醒其登录后修改；该用户已在所有设备退出登录）</p>
+  {{end}}
   <div class="actions">
+    <form method="post" action="/admin/users/{{.target.ID}}/reset-password" data-confirm="为 {{.target.Username}} 生成新的随机密码？原密码立即失效。">
+      <button class="plain" type="submit">重置密码</button>
+    </form>
     <form method="post" action="/admin/users/{{.target.ID}}/revoke-sessions" data-confirm="注销该用户的全部登录会话？">
       <button class="plain" type="submit">注销全部会话</button>
     </form>
@@ -58,7 +65,6 @@
       <tr><th>最近运行</th><td class="mono">{{fmtFull (deref $a.LastRunAt)}}</td></tr>
       <tr><th>最近结果</th><td>{{if $a.LastStatus}}<span class="badge {{statusClass (deref $a.LastStatus)}}">{{statusLabel (deref $a.LastStatus)}}</span>{{else}}—{{end}} {{deref $a.LastMessage}}</td></tr>
       <tr><th>等待确认</th><td>{{if .Verification}}提交于 {{fmtFull .Verification.RunAt}}，下次查询 {{fmtFull .Verification.NextAt}}（第 {{.Verification.Rounds}} 轮）{{else}}—{{end}}</td></tr>
-      <tr><th>待发通知</th><td>{{if .CredNotice}}密码失效通知（已试 {{.CredNotice.Attempts}} 次）{{end}}{{if .SchedNotice}} 时段变更通知（已试 {{.SchedNotice.Attempts}} 次）{{end}}{{if not (or .CredNotice .SchedNotice)}}—{{end}}</td></tr>
       <tr><th>创建 / 更新</th><td class="mono">{{fmtFull $a.CreatedAt}} / {{fmtFull $a.UpdatedAt}}</td></tr>
     </table>
   </div>

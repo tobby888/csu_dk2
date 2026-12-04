@@ -14,7 +14,6 @@
   <a class="tile" href="/admin/logs"><span class="tile-num">{{$c.EventsToday}}</span><span class="tile-label">今日日志（共 {{$c.EventsTotal}}）</span></a>
   <a class="tile{{if $c.WarningsToday}} warn{{end}}" href="/admin/logs?level=warning"><span class="tile-num">{{$c.WarningsToday}}</span><span class="tile-label">今日警告</span></a>
   <a class="tile{{if $c.ErrorsToday}} err{{end}}" href="/admin/logs?level=error"><span class="tile-num">{{$c.ErrorsToday}}</span><span class="tile-label">今日错误</span></a>
-  <div class="tile"><span class="tile-num">{{$c.CredentialNotices}} / {{$c.ScheduleNotices}}</span><span class="tile-label">待发通知（密码 / 时段）</span></div>
 </section>
 
 <div class="grid2">

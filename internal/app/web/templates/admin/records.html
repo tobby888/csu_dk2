@@ -27,7 +27,7 @@
           <td class="mono">{{.ID}}</td>
           <td class="mono nowrap">{{fmtFull .RunAt}}</td>
           <td class="mono"><a href="/admin/records?account={{.AccountID}}">{{or .Username "—"}}</a></td>
-          <td>{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Email}}</a>{{else}}—{{end}}</td>
+          <td>{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Owner}}</a>{{else}}—{{end}}</td>
           <td>{{.Trigger}}</td>
           <td><span class="badge {{statusClass .Status}}">{{statusLabel .Status}}</span></td>
           <td class="mono">{{deref .Dksj}}</td>

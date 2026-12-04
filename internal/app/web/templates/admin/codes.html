@@ -3,7 +3,7 @@
 <section class="card">
   <h2>生成注册码</h2>
   {{if not .required}}<p class="msg err">当前 CSU_DK_REQUIRE_REGISTER_CODE=false：新用户注册不需要注册码。</p>{{end}}
-  <p class="muted">新邮箱首次登录时必须填写注册码；管理员邮箱和已注册用户不需要。</p>
+  <p class="muted">在网页注册新用户时必须填写注册码（包括管理员自己）；已注册用户登录不需要。</p>
   <form method="post" action="/admin/codes" class="filters">
     <label>数量 <input name="count" type="number" min="1" max="50" value="1" size="4"></label>
     <label>每个可用次数 <input name="max_uses" type="number" min="1" max="1000" value="1" size="4"></label>
@@ -27,7 +27,7 @@
           <td class="mono nowrap">{{if .ExpiresAt}}{{fmtFull (deref .ExpiresAt)}}{{else}}永久{{end}}</td>
           <td>{{or .Note "—"}}</td>
           <td class="small nowrap">{{fmtFull .CreatedAt}}<br><span class="muted">{{.CreatedBy}}</span></td>
-          <td class="small">{{range .Uses}}<div>{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Email}}</a>{{else}}{{.Email}}（已删除）{{end}} <span class="muted mono">{{fmtFull .UsedAt}} {{.IP}}</span></div>{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="small">{{range .Uses}}<div>{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Username}}</a>{{else}}{{.Username}}（已删除）{{end}} <span class="muted mono">{{fmtFull .UsedAt}} {{.IP}}</span></div>{{else}}<span class="muted">—</span>{{end}}</td>
           <td class="nowrap">
             {{if not .Revoked}}<form method="post" action="/admin/codes/{{.ID}}/revoke" class="inline" data-confirm="作废注册码 {{.Code}}？"><button class="plain small" type="submit">作废</button></form>{{end}}
             <form method="post" action="/admin/codes/{{.ID}}/delete" class="inline" data-confirm="删除注册码 {{.Code}} 及其使用记录？"><button class="plain small danger" type="submit">删除</button></form>

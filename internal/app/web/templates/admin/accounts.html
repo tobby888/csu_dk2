@@ -3,7 +3,7 @@
 <section class="card">
   <h2>打卡账号 <span class="muted small">{{len .rows}} 个</span></h2>
   <form method="get" action="/admin/accounts" class="filters">
-    <input name="q" value="{{.q}}" placeholder="学号或邮箱">
+    <input name="q" value="{{.q}}" placeholder="学号或用户名">
     <select name="state">
       <option value="">全部</option>
       <option value="enabled"{{if eq .state "enabled"}} selected{{end}}>自动打卡开启</option>

@@ -12,7 +12,7 @@ import (
 type AdminCounts struct {
 	Users, Accounts, Enabled, NeedsReauth, Sessions      int64
 	RecordsToday, SuccessToday, FailedToday, NoTaskToday int64
-	Verifying, CredentialNotices, ScheduleNotices        int64
+	Verifying                                            int64
 	CodesActive, CodesTotal, CodeUses                    int64
 	EventsToday, WarningsToday, ErrorsToday, EventsTotal int64
 	NewUsersToday                                        int64
@@ -32,8 +32,6 @@ func (q *Q) AdminCounts(day, nextDay, now string) AdminCounts {
 	c.FailedToday = q.count("SELECT COUNT(*) FROM records WHERE run_at >= ? AND run_at < ? AND status = ?", day, nextDay, StatusFailed)
 	c.NoTaskToday = q.count("SELECT COUNT(*) FROM records WHERE run_at >= ? AND run_at < ? AND status = ?", day, nextDay, StatusNoTask)
 	c.Verifying = q.count("SELECT COUNT(*) FROM verifications")
-	c.CredentialNotices = q.count("SELECT COUNT(*) FROM credential_notices")
-	c.ScheduleNotices = q.count("SELECT COUNT(*) FROM schedule_notices")
 	c.CodesTotal = q.count("SELECT COUNT(*) FROM register_codes")
 	c.CodesActive = q.count(`SELECT COUNT(*) FROM register_codes WHERE revoked = 0 AND used_count < max_uses
 		AND (expires_at IS NULL OR expires_at = '' OR expires_at >= ?)`, now)
@@ -90,9 +88,10 @@ type AdminUserRow struct {
 	RegisterCode string
 	LastRunAt    string
 	IsAdmin      bool
+	HasPassword  bool
 }
 
-// AdminUsers lists users with aggregates; search filters by email substring.
+// AdminUsers lists users with aggregates; search filters by username substring.
 func (q *Q) AdminUsers(now, search string) []AdminUserRow {
 	where := ""
 	args := []any{now}
@@ -101,7 +100,7 @@ func (q *Q) AdminUsers(now, search string) []AdminUserRow {
 		args = append(args, "%"+likeEscape(strings.ToLower(search))+"%")
 	}
 	var out []AdminUserRow
-	q.rows(`SELECT u.id, u.email, u.created_at, u.last_login_at,
+	q.rows(`SELECT u.id, u.email, u.created_at, u.last_login_at, u.password_hash,
 		(SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id),
 		(SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id AND a.enabled = 1),
 		(SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id AND a.auth_error <> ''),
@@ -113,12 +112,13 @@ func (q *Q) AdminUsers(now, search string) []AdminUserRow {
 		func(r *sql.Rows) error {
 			row := AdminUserRow{User: &User{}}
 			var last sql.NullString
-			err := r.Scan(&row.User.ID, &row.User.Email, &row.User.CreatedAt, &last,
+			err := r.Scan(&row.User.ID, &row.User.Username, &row.User.CreatedAt, &last, &row.User.PasswordHash,
 				&row.Accounts, &row.Enabled, &row.Broken, &row.Sessions, &row.RegisterCode, &row.LastRunAt)
 			if last.Valid {
 				row.User.LastLoginAt = &last.String
 			}
-			row.IsAdmin = IsAdminEmail(row.User.Email)
+			row.IsAdmin = IsAdmin(row.User.Username)
+			row.HasPassword = row.User.PasswordHash != ""
 			out = append(out, row)
 			return err
 		})
@@ -135,14 +135,14 @@ func (q *Q) RevokeUserSessions(userID int64) int64 {
 	return affected(q.exec("DELETE FROM sessions WHERE user_id = ?", userID))
 }
 
-// UserEmails maps user id to email.
-func (q *Q) UserEmails() map[int64]string {
+// UserNames maps user id to username.
+func (q *Q) UserNames() map[int64]string {
 	out := map[int64]string{}
 	q.rows("SELECT id, email FROM users", nil, func(r *sql.Rows) error {
 		var id int64
-		var email string
-		err := r.Scan(&id, &email)
-		out[id] = email
+		var name string
+		err := r.Scan(&id, &name)
+		out[id] = name
 		return err
 	})
 	return out
@@ -161,7 +161,7 @@ func (q *Q) AllVerifications() map[int64]*Verification {
 type AdminRecord struct {
 	Record
 	Username string
-	Email    string
+	Owner    string
 	UserID   int64
 }
 
@@ -217,7 +217,7 @@ func (q *Q) AdminRecords(f RecordFilter) []*AdminRecord {
 		rec := &AdminRecord{}
 		var msg, dksj sql.NullString
 		err := r.Scan(&rec.ID, &rec.AccountID, &rec.RunAt, &rec.Trigger, &rec.Status, &msg, &dksj,
-			&rec.Username, &rec.Email, &rec.UserID)
+			&rec.Username, &rec.Owner, &rec.UserID)
 		if msg.Valid {
 			rec.Message = ScrubOptional(&msg.String)
 		}

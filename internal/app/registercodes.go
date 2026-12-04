@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-// Register codes gate sign-up: a new (non-admin) email needs one to create
-// its user. Admins mint them in the admin panel or with `register-code`.
+// Register codes gate sign-up: every new user needs one (unless
+// CSU_DK_REQUIRE_REGISTER_CODE=false). Admins mint them in the admin panel
+// or with `csu-dk register-code`.
 
 const registerCodeChars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -39,13 +40,13 @@ func (c *RegisterCode) State(now string) string {
 
 // RegisterCodeUse mirrors a register_code_uses row.
 type RegisterCodeUse struct {
-	ID     int64
-	CodeID int64
-	Code   string
-	UserID *int64
-	Email  string
-	IP     string
-	UsedAt string
+	ID       int64
+	CodeID   int64
+	Code     string
+	UserID   *int64
+	Username string // stored in the email column
+	IP       string
+	UsedAt   string
 }
 
 // NormalizeRegisterCode trims and upper-cases user input.
@@ -142,9 +143,9 @@ func (q *Q) claimRegisterCode(input, now string) (int64, string) {
 }
 
 // RecordRegisterCodeUse logs which user consumed a code.
-func (q *Q) RecordRegisterCodeUse(codeID, userID int64, email, ip, at string) {
+func (q *Q) RecordRegisterCodeUse(codeID, userID int64, username, ip, at string) {
 	q.exec("INSERT INTO register_code_uses (code_id, user_id, email, ip, used_at) VALUES (?, ?, ?, ?, ?)",
-		codeID, userID, email, ip, at)
+		codeID, userID, username, ip, at)
 }
 
 // RegisterCodeUses lists uses (all when codeID == 0).
@@ -169,7 +170,7 @@ func (q *Q) RegisterCodeUses(codeID int64, userID int64) []*RegisterCodeUse {
 		func(r *sql.Rows) error {
 			u := &RegisterCodeUse{}
 			var uid sql.NullInt64
-			err := r.Scan(&u.ID, &u.CodeID, &u.Code, &uid, &u.Email, &u.IP, &u.UsedAt)
+			err := r.Scan(&u.ID, &u.CodeID, &u.Code, &uid, &u.Username, &u.IP, &u.UsedAt)
 			if uid.Valid {
 				u.UserID = &uid.Int64
 			}
