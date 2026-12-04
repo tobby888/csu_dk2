@@ -88,20 +88,19 @@ func RunStartupChecks() (StartupReport, error) {
 	}
 
 	loopback := Cfg.Host == "127.0.0.1" || Cfg.Host == "localhost" || Cfg.Host == "::1"
-	if len(Cfg.AllowedEmails) == 0 && !loopback && !Cfg.RequireRegisterCode {
+	if !loopback && !Cfg.RequireRegisterCode {
 		warnBlock([]string{
-			fmt.Sprintf("⚠️  未设置 CSU_DK_ALLOWED_EMAILS 且监听 %s：任何能收到邮件的人都能注册并触发学校登录", Cfg.Host),
-			"    要限制就在 .env 里加：CSU_DK_ALLOWED_EMAILS=你的邮箱",
+			fmt.Sprintf("⚠️  CSU_DK_REQUIRE_REGISTER_CODE=false 且监听 %s：任何能打开网页的人都能注册并触发学校登录", Cfg.Host),
+			"    建议去掉该设置（默认需要注册码），由管理员发放注册码",
 		})
 		logInfo("startup.open_registration", "host", Cfg.Host)
 	}
-	if len(Cfg.AdminEmails) == 0 {
+	if len(Cfg.AdminUsers) == 0 {
 		warnBlock([]string{
-			"ℹ️  未设置 CSU_DK_ADMIN_EMAILS：管理后台（/admin）不可用",
-			"    新用户注册需要注册码，可用命令行生成：csu-dk register-code",
+			"ℹ️  未设置 CSU_DK_ADMINS：管理后台（/admin）不可用",
+			"    先用命令行生成注册码（csu-dk register-code），在网页注册后把用户名写进 CSU_DK_ADMINS",
 		})
 	}
-
 	if report.KeyCreated {
 		consolef("[startup] 已生成加密密钥 %s", MasterKeyPath)
 		logInfo("startup.master_key_created")

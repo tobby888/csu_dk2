@@ -15,8 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/tobby888/csu_dk2/internal/pyjson"
 )
 
 // KeyBytes is the master key length.
@@ -36,9 +34,6 @@ type Settings struct {
 	TZ      string
 
 	SessionDays          int
-	CodeMinutes          int
-	CodeCooldownSeconds  int
-	AllowedEmails        []string
 	MaxAccountsPerUser   int
 	MaxSessionsPerUser   int
 	RecordRetentionDays  int
@@ -62,22 +57,18 @@ type Settings struct {
 	TrustedProxies        []string
 	OutboundProxies       []string
 	CookieSecure          bool
-	LoginCodeDailyMax     int
-	LoginCodeVerifyMax    int
-	PlunkSecretKey        string
-	PlunkAPIURL           string
-	MailFrom              string
 	OCRCommand            string
-	AdminEmails           []string
+	AdminUsers            []string
+	RegisterDailyMax      int
+	LoginFailMax          int
+	LoginFailMaxIP        int
+	LoginFailCooldown     int
 	RequireRegisterCode   bool
 	EventLogRetentionDays int
 }
 
-// RequestIP mirrors Settings.request_ip.
-func (s *Settings) RequestIP() Limit { return Limit{86_400_000, s.LoginCodeDailyMax} }
-
-// VerifyIP mirrors Settings.verify_ip.
-func (s *Settings) VerifyIP() Limit { return Limit{1_800_000, s.LoginCodeVerifyMax} }
+// RegisterIP limits sign-ups per client IP per day.
+func (s *Settings) RegisterIP() Limit { return Limit{86_400_000, s.RegisterDailyMax} }
 
 var (
 	// Cfg is the loaded configuration (config.config).
@@ -213,13 +204,13 @@ func buildSettings(src envSource) (*Settings, error) {
 	fe := &fieldErrors{}
 	s := &Settings{
 		DataDir: filepath.Join(ProjectRoot, "data"), Host: "127.0.0.1", Port: 8443, TZ: "Asia/Shanghai",
-		SessionDays: 14, CodeMinutes: 10, CodeCooldownSeconds: 60, MaxAccountsPerUser: 5, MaxSessionsPerUser: 5,
+		SessionDays: 14, MaxAccountsPerUser: 5, MaxSessionsPerUser: 5,
 		RecordRetentionDays: 10, CasConcurrency: 1, ReloginCooldown: 60, CasLoginPerMinute: 8, CasAttemptGapSeconds: 15,
 		SchedulerInterval: 5, CheckinPerTick: 6, MaintenanceInterval: 600, IPFreezeCooldown: 300,
 		CredFailMax: 3, CredFailMaxUser: 6, CredFailMaxIP: 10, CredFailCooldown: 900,
 		CheckinStart: "18:00", CheckinJitterMeters: 50, OtherDkdz: "中南大学",
-		LoginCodeDailyMax: 10, LoginCodeVerifyMax: 5, PlunkAPIURL: "https://next-api.useplunk.com",
 		RequireRegisterCode: true, EventLogRetentionDays: 30,
+		RegisterDailyMax: 10, LoginFailMax: 5, LoginFailMaxIP: 20, LoginFailCooldown: 900,
 	}
 
 	intField := func(dst *int, loc string, lo, hi int, names ...string) {
@@ -278,16 +269,6 @@ func buildSettings(src envSource) (*Settings, error) {
 		}
 	}
 	intField(&s.SessionDays, "session_days", 1, 3650, "CSU_DK_SESSION_DAYS")
-	intField(&s.CodeMinutes, "code_minutes", 1, 1440, "CSU_DK_CODE_MINUTES")
-	intField(&s.CodeCooldownSeconds, "CSU_DK_CODE_COOLDOWN", 1, 86_400, "CSU_DK_CODE_COOLDOWN")
-	if raw, ok := src.lookup("CSU_DK_ALLOWED_EMAILS"); ok {
-		list, msg := splitEmails(raw, "CSU_DK_ALLOWED_EMAILS")
-		if msg != "" {
-			valueErr("allowed_emails", msg, raw)
-		} else {
-			s.AllowedEmails = list
-		}
-	}
 	intField(&s.MaxAccountsPerUser, "CSU_DK_MAX_ACCOUNTS", 1, 100, "CSU_DK_MAX_ACCOUNTS")
 	intField(&s.MaxSessionsPerUser, "CSU_DK_MAX_SESSIONS", 1, 100, "CSU_DK_MAX_SESSIONS")
 	intField(&s.RecordRetentionDays, "record_retention_days", 1, 3650, "CSU_DK_RECORD_RETENTION_DAYS")
@@ -333,42 +314,23 @@ func buildSettings(src envSource) (*Settings, error) {
 		}
 	}
 	boolField(&s.CookieSecure, "cookie_secure", "CSU_DK_COOKIE_SECURE")
-	intField(&s.LoginCodeDailyMax, "login_code_daily_max", 1, 1000, "CSU_DK_LOGIN_CODE_DAILY_MAX")
-	intField(&s.LoginCodeVerifyMax, "login_code_verify_max", 1, 1000, "CSU_DK_LOGIN_CODE_VERIFY_MAX")
-	if raw, ok := src.lookup("PLUNK_SECRET_KEY"); ok {
-		s.PlunkSecretKey = strings.TrimSpace(raw)
-	}
-	if raw, ok := src.lookup("PLUNK_API_URL"); ok && raw != "" {
-		value := strings.TrimRight(pyStrip(raw), "/")
-		u, err := url.Parse(value)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-			valueErr("PLUNK_API_URL", "PLUNK_API_URL 不是合法的 http(s) 地址："+value, raw)
-		} else {
-			s.PlunkAPIURL = value
-		}
-	}
-	if raw, ok := src.lookup("MAIL_FROM"); ok {
-		value := pyStrip(raw)
-		if value != "" {
-			if _, _, err := ParseMailFrom(value); err != nil {
-				valueErr("MAIL_FROM", err.Error(), raw)
-			}
-		}
-		s.MailFrom = value
-	}
 
 	// Additions of the Go port (not in the Python model).
 	if raw, ok := src.lookup("CSU_DK_OCR_CMD"); ok {
 		s.OCRCommand = strings.TrimSpace(raw)
 	}
-	if raw, ok := src.lookup("CSU_DK_ADMIN_EMAILS"); ok {
-		list, msg := splitEmails(raw, "CSU_DK_ADMIN_EMAILS")
+	if raw, ok := src.lookup("CSU_DK_ADMINS"); ok {
+		list, msg := splitUsernames(raw, "CSU_DK_ADMINS")
 		if msg != "" {
-			valueErr("CSU_DK_ADMIN_EMAILS", msg, raw)
+			valueErr("CSU_DK_ADMINS", msg, raw)
 		} else {
-			s.AdminEmails = list
+			s.AdminUsers = list
 		}
 	}
+	intField(&s.RegisterDailyMax, "CSU_DK_REGISTER_DAILY_MAX", 1, 10_000, "CSU_DK_REGISTER_DAILY_MAX")
+	intField(&s.LoginFailMax, "CSU_DK_LOGIN_FAIL_MAX", 1, 1000, "CSU_DK_LOGIN_FAIL_MAX")
+	intField(&s.LoginFailMaxIP, "CSU_DK_LOGIN_FAIL_MAX_IP", 1, 10_000, "CSU_DK_LOGIN_FAIL_MAX_IP")
+	intField(&s.LoginFailCooldown, "CSU_DK_LOGIN_FAIL_COOLDOWN", 1, 86_400, "CSU_DK_LOGIN_FAIL_COOLDOWN")
 	boolField(&s.RequireRegisterCode, "CSU_DK_REQUIRE_REGISTER_CODE", "CSU_DK_REQUIRE_REGISTER_CODE")
 	intField(&s.EventLogRetentionDays, "CSU_DK_EVENT_LOG_RETENTION_DAYS", 1, 3650, "CSU_DK_EVENT_LOG_RETENTION_DAYS")
 
@@ -390,19 +352,25 @@ func splitItems(raw string) []string {
 	return out
 }
 
-func splitEmails(raw, name string) ([]string, string) {
+// usernamePattern is the sign-up rule for login names.
+var usernamePattern = regexp.MustCompile(`^[a-z0-9_][a-z0-9_.-]{2,31}$`)
+
+// NormalizeUsername trims and lower-cases a login name.
+func NormalizeUsername(name string) string { return strings.ToLower(pyStrip(name)) }
+
+func splitUsernames(raw, name string) ([]string, string) {
 	out := []string{}
 	for _, item := range splitItems(raw) {
 		if item == "" {
 			continue
 		}
-		normalized, err := ValidateEmail(item)
-		if err != nil {
-			return nil, fmt.Sprintf("%s 里有非法邮箱：%s（%s）", name, item, err.Error())
+		normalized := NormalizeUsername(item)
+		if !usernamePattern.MatchString(normalized) {
+			return nil, fmt.Sprintf("%s 里有非法用户名：%s", name, item)
 		}
-		out = append(out, strings.ToLower(normalized))
+		out = append(out, normalized)
 	}
-	return out, ""
+	return dedupe(out), ""
 }
 
 func dedupe(items []string) []string {
@@ -458,65 +426,6 @@ func splitTrustedProxies(raw string) ([]string, string) {
 		cleaned = append(cleaned, item)
 	}
 	return dedupe(cleaned), ""
-}
-
-var namedFrom = regexp.MustCompile(`^(.*?)\s*<([^<>\s]+)>\s*$`)
-
-// ParseMailFrom mirrors config.parse_mail_from: returns (name, email).
-func ParseMailFrom(value string) (string, string, error) {
-	raw := pyStrip(value)
-	email := raw
-	m := namedFrom.FindStringSubmatch(raw)
-	if m != nil {
-		email = m[2]
-	}
-	normalized, err := ValidateEmail(email)
-	if err != nil {
-		return "", "", fmt.Errorf("MAIL_FROM 不是合法发件人：%s", value)
-	}
-	name := ""
-	if m != nil {
-		name = strings.Trim(pyStrip(m[1]), `"`)
-	}
-	return name, normalized, nil
-}
-
-var (
-	localAtom  = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+/=?^_`{|}~\u0080-\U0010FFFF-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~\u0080-\U0010FFFF-]+)*$")
-	domainPart = regexp.MustCompile(`^(?i)([a-z0-9\x{80}-\x{10FFFF}]([a-z0-9\x{80}-\x{10FFFF}-]*[a-z0-9\x{80}-\x{10FFFF}])?\.)+[a-z\x{80}-\x{10FFFF}][a-z0-9\x{80}-\x{10FFFF}-]*[a-z0-9\x{80}-\x{10FFFF}]$`)
-)
-
-// ValidateEmail approximates email_validator.validate_email(check_deliverability=False):
-// returns the normalized address (domain lowercased).
-func ValidateEmail(email string) (string, error) {
-	if strings.Count(email, "@") != 1 {
-		return "", errors.New("The email address is not valid. It must have exactly one @-sign.")
-	}
-	local, domain, _ := strings.Cut(email, "@")
-	if local == "" {
-		return "", errors.New("There must be something before the @-sign.")
-	}
-	if domain == "" {
-		return "", errors.New("There must be something after the @-sign.")
-	}
-	if pyjson.Len(local) > 64 {
-		return "", errors.New("The email address is too long before the @-sign.")
-	}
-	if !localAtom.MatchString(local) {
-		return "", errors.New("The email address contains invalid characters before the @-sign.")
-	}
-	domain = strings.ToLower(domain)
-	if !strings.Contains(domain, ".") {
-		return "", errors.New("The part after the @-sign is not valid. It should have a period.")
-	}
-	if !domainPart.MatchString(domain) {
-		return "", errors.New("The part after the @-sign is not valid.")
-	}
-	full := local + "@" + domain
-	if pyjson.Len(full) > 254 {
-		return "", errors.New("The email address is too long.")
-	}
-	return full, nil
 }
 
 // ValidateKey mirrors config.validate_key.
