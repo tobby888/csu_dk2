@@ -425,15 +425,11 @@ func MarkAuthFailure(accountID int64, err error, message string) string {
 	_ = DB.Tx(func(q *Q) error {
 		target = q.GetAccountNotificationTarget(accountID)
 		q.SetAuthError(accountID, kind)
-		if kind == AuthBadCredentials && target != nil && target.AuthError != kind {
-			q.QueueCredentialNotice(accountID, ToLocalISO(LocalNow(Cfg.TZ)))
-		}
 		return nil
 	})
 	logInfo("checkin.auth_failed", "account_id", accountID, "kind", kind, "detail", ScrubDetail(message))
 	if kind == AuthBadCredentials && target != nil {
 		disableBrokenCredentials(accountID, target)
-		SendCredentialNotice(accountID)
 	}
 	return kind
 }

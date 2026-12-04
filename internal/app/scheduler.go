@@ -252,6 +252,7 @@ func Maintenance() {
 	records := q.PurgeOldRecords(ToLocalISO(now.Add(-time.Duration(Cfg.RecordRetentionDays) * 24 * time.Hour)))
 	verifications := q.PurgeVerifications(ToLocalISO(now.Add(-24 * time.Hour)))
 	SweepLoginState()
+	q.PurgeLegacyNotices()
 	q.PurgeEventLogs(ToLocalISO(now.Add(-time.Duration(Cfg.EventLogRetentionDays) * 24 * time.Hour)))
 	if codes > 0 || sessions > 0 || records > 0 || verifications > 0 {
 		logInfo("maintenance.purged", "codes", codes, "sessions", sessions, "records", records, "verifications", verifications)
@@ -290,8 +291,6 @@ func Tick() error {
 	} else if _, err := RefreshLogins(nil, refreshAttemptsPerTick); err != nil {
 		return err
 	}
-	RetryCredentialNotices(1)
-	RetryScheduleNotices(1)
 	return nil
 }
 
