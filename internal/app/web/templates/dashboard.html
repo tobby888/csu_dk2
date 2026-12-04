@@ -3,7 +3,7 @@
 <header>
   <h1>妙妙道具</h1>
   <div class="status">
-    <span id="who-email">{{.email}}</span>
+    <span id="who-email">{{.username}}</span>
     {{if .is_admin}}<a href="/admin" class="plain-link">管理后台</a>{{end}}
     <button type="button" class="plain" hx-post="/ui/logout" hx-swap="none">登出</button>
     <a href="#donate-modal" class="plain-link">捐赠</a>
@@ -34,5 +34,6 @@
 {{template "partials/form.html" .}}
 {{template "partials/accounts.html" .}}
 {{template "partials/records.html" .}}
+{{template "partials/password.html" .}}
 
 {{end}}

@@ -46,16 +46,19 @@ func uiContext(user *User, extra map[string]any) map[string]any {
 		rows = append(rows, AccountView(a, verifying[a.ID]))
 	}
 	ctx := map[string]any{
-		"email":    user.Email,
-		"rows":     rows,
-		"open_id":  int64(0),
-		"editing":  (*Account)(nil),
-		"messages": map[int64]UIMessage{},
-		"msg":      "",
-		"msg_kind": "",
-		"account":  (*Account)(nil),
-		"records":  []*Record(nil),
-		"is_admin": IsAdminEmail(user.Email),
+		"username":     user.Username,
+		"rows":         rows,
+		"open_id":      int64(0),
+		"editing":      (*Account)(nil),
+		"messages":     map[int64]UIMessage{},
+		"msg":          "",
+		"msg_kind":     "",
+		"account":      (*Account)(nil),
+		"records":      []*Record(nil),
+		"is_admin":     IsAdmin(user.Username),
+		"has_password": user.PasswordHash != "",
+		"pw_msg":       "",
+		"pw_kind":      "",
 	}
 	for k, v := range extra {
 		ctx[k] = v
@@ -144,8 +147,12 @@ func loadDonors() []Donor {
 	return donors
 }
 
-func loginContext(email string) map[string]any {
-	return map[string]any{"sent": false, "msg": "", "msg_kind": "", "email": email, "code": "", "cooldown": 0, "register_code": ""}
+func loginContext(mode, username string) map[string]any {
+	if mode != "register" {
+		mode = "login"
+	}
+	return map[string]any{"mode": mode, "username": username, "msg": "", "msg_kind": "",
+		"register_code": "", "require_code": Cfg.RequireRegisterCode}
 }
 
 func registerUI(rt *router) {
@@ -156,7 +163,7 @@ func registerUI(rt *router) {
 		if uiUser(c) != nil {
 			return redirect("/dashboard", 303), nil
 		}
-		return renderPageResp("login.html", loginContext(""))
+		return renderPageResp("login.html", loginContext(c.query("mode"), ""))
 	})
 	rt.add("GET", "/dashboard", func(c *reqCtx) (*response, error) {
 		user := uiUser(c)
@@ -165,8 +172,12 @@ func registerUI(rt *router) {
 		}
 		return renderPageResp("dashboard.html", uiContext(user, nil))
 	})
-	rt.add("POST", "/ui/code", uiCode)
+	rt.add("GET", "/ui/auth", func(c *reqCtx) (*response, error) {
+		return renderPartialResp("partials/login_form.html", loginContext(c.query("mode"), ""))
+	})
 	rt.add("POST", "/ui/login", uiLogin)
+	rt.add("POST", "/ui/register", uiRegister)
+	rt.add("POST", "/ui/password", uiPassword)
 	rt.add("POST", "/ui/logout", func(c *reqCtx) (*response, error) {
 		DestroySession(c.cookie(SessionCookie))
 		return noContent().header("HX-Redirect", "/").header("Set-Cookie", deleteCookieHeader()), nil
@@ -242,55 +253,75 @@ func registerUI(rt *router) {
 	})
 }
 
-func uiCode(c *reqCtx) (*response, error) {
-	email := c.formValue("email")
-	ctx := loginContext(email)
-	ctx["register_code"] = c.formValue("registerCode")
-	result, err := RequestLoginCode(email, ClientIP(c.r))
-	if err != nil {
-		app, ok := err.(*AppError)
-		if !ok {
-			return nil, err
-		}
-		if app.Kind == KindRateLimit {
-			ctx["sent"], ctx["msg"], ctx["msg_kind"], ctx["cooldown"] = true, app.Message, "err", app.RetryAfter
-		} else {
-			ctx["msg"], ctx["msg_kind"] = app.Message, "err"
-		}
-		return renderPartialResp("partials/login_form.html", ctx)
+func authFailure(ctx map[string]any, err error) (*response, error) {
+	app, ok := err.(*AppError)
+	if !ok {
+		return nil, err
 	}
-	ctx["sent"] = true
-	ctx["cooldown"] = Cfg.CodeCooldownSeconds
-	switch {
-	case result.Sent:
-		ctx["msg"] = "验证码已发送，请查收邮件"
-	case IsLocalRequest(c.r):
-		ctx["msg"] = "本地调试模式，验证码：" + result.DevCode
-		ctx["code"] = result.DevCode
-	default:
-		// 调试验证码只回显给本机请求；远端只提示去服务端日志看，防止公网部署时任意邮箱验证码外泄
-		ctx["msg"] = "本地调试模式（未配置邮件服务），验证码已打印在服务端日志"
-	}
+	ctx["msg"], ctx["msg_kind"] = app.Message, "err"
 	return renderPartialResp("partials/login_form.html", ctx)
 }
 
+func signedIn(token string) *response {
+	return noContent().header("HX-Redirect", "/dashboard").header("Set-Cookie", sessionCookieHeader(token))
+}
+
 func uiLogin(c *reqCtx) (*response, error) {
-	email, code, registerCode := c.formValue("email"), c.formValue("code"), c.formValue("registerCode")
-	ctx := map[string]any{"sent": true, "msg": "", "msg_kind": "err", "email": email, "code": "", "register_code": registerCode}
-	result, err := VerifyLoginCode(email, code, ClientIP(c.r), c.r.Header.Get("User-Agent"), registerCode)
+	username := c.formValue("username")
+	ctx := loginContext("login", username)
+	result, err := Login(username, c.formValue("password"), ClientIP(c.r), c.r.Header.Get("User-Agent"))
+	if err != nil {
+		return authFailure(ctx, err)
+	}
+	if !result.OK {
+		ctx["msg"], ctx["msg_kind"] = result.Reason, "err"
+		return renderPartialResp("partials/login_form.html", ctx)
+	}
+	return signedIn(result.Token), nil
+}
+
+func uiRegister(c *reqCtx) (*response, error) {
+	username, registerCode := c.formValue("username"), c.formValue("registerCode")
+	ctx := loginContext("register", username)
+	ctx["register_code"] = registerCode
+	password := c.formValue("password")
+	if password != c.formValue("password2") {
+		ctx["msg"], ctx["msg_kind"] = "两次输入的密码不一致", "err"
+		return renderPartialResp("partials/login_form.html", ctx)
+	}
+	result, err := Register(username, password, registerCode, ClientIP(c.r), c.r.Header.Get("User-Agent"))
+	if err != nil {
+		return authFailure(ctx, err)
+	}
+	if !result.OK {
+		ctx["msg"], ctx["msg_kind"] = result.Reason, "err"
+		return renderPartialResp("partials/login_form.html", ctx)
+	}
+	return signedIn(result.Token), nil
+}
+
+func uiPassword(c *reqCtx) (*response, error) {
+	user := uiUser(c)
+	if user == nil {
+		return toLogin(c), nil
+	}
+	next := c.formValue("newPassword")
+	var err error
+	if next != c.formValue("newPassword2") {
+		err = BadRequest("两次输入的新密码不一致")
+	} else {
+		err = ChangePassword(user, c.formValue("currentPassword"), next, c.cookie(SessionCookie))
+	}
+	ctx := map[string]any{"has_password": true, "pw_msg": "密码已修改，其他设备已退出登录", "pw_kind": "ok"}
 	if err != nil {
 		app, ok := err.(*AppError)
 		if !ok {
 			return nil, err
 		}
-		ctx["msg"] = app.Message
-		return renderPartialResp("partials/login_form.html", ctx)
+		ctx["has_password"] = user.PasswordHash != ""
+		ctx["pw_msg"], ctx["pw_kind"] = app.Message, "err"
 	}
-	if !result.OK {
-		ctx["msg"] = result.Reason
-		return renderPartialResp("partials/login_form.html", ctx)
-	}
-	return noContent().header("HX-Redirect", "/dashboard").header("Set-Cookie", sessionCookieHeader(result.Token)), nil
+	return renderPartialResp("partials/password.html", ctx)
 }
 
 func uiCreate(c *reqCtx) (*response, error) {

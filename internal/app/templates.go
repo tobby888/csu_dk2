@@ -121,19 +121,17 @@ func buildSet(name string, files ...string) (*template.Template, error) {
 	return t, nil
 }
 
-var partials = []string{"partials/accounts.html", "partials/form.html", "partials/login_form.html", "partials/records.html"}
+var partials = []string{"partials/accounts.html", "partials/form.html", "partials/login_form.html",
+	"partials/records.html", "partials/password.html"}
 
 func loadTemplates() {
 	templatesOnce.Do(func() {
 		pageTemplates = map[string]*template.Template{}
 		sets := map[string][]string{
-			"login.html":                   append([]string{"base.html", "login.html"}, partials...),
-			"dashboard.html":               append([]string{"base.html", "dashboard.html"}, partials...),
-			"donate.html":                  {"base.html", "donate.html"},
-			"partials":                     partials,
-			"mail/login_code.html":         {"mail/base.html", "mail/login_code.html"},
-			"mail/credential_invalid.html": {"mail/base.html", "mail/credential_invalid.html"},
-			"mail/schedule_reset.html":     {"mail/schedule_reset.html"},
+			"login.html":     append([]string{"base.html", "login.html"}, partials...),
+			"dashboard.html": append([]string{"base.html", "dashboard.html"}, partials...),
+			"donate.html":    {"base.html", "donate.html"},
+			"partials":       partials,
 		}
 		for _, page := range adminPages {
 			sets["admin/"+page] = []string{"admin/layout.html", "admin/" + page}
@@ -171,21 +169,6 @@ func renderPartial(name string, data map[string]any) (string, error) {
 	loadTemplates()
 	var buf bytes.Buffer
 	if err := pageTemplates["partials"].ExecuteTemplate(&buf, name, data); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
-}
-
-// renderMail mirrors mailer._render.
-func renderMail(name string, data map[string]any) (string, error) {
-	loadTemplates()
-	var buf bytes.Buffer
-	key := "mail/" + name + ".html"
-	entry := "mailbase"
-	if name == "schedule_reset" {
-		entry = "mailstandalone"
-	}
-	if err := pageTemplates[key].ExecuteTemplate(&buf, entry, data); err != nil {
 		return "", err
 	}
 	return buf.String(), nil

@@ -508,3 +508,8 @@ td.ok { color: var(--ok); }
 .accounts input[type="time"]::-webkit-datetime-edit { display: flex; flex: 1; justify-content: center; padding: 0; }
 .accounts input[type="time"]::-webkit-datetime-edit-fields-wrapper { display: flex; justify-content: center; width: 100%; padding: 0; }
 .accounts input[type="time"]::-webkit-date-and-time-value { width: 100%; margin: 0; text-align: center; }
+
+/* Go 版：登录 / 注册切换 */
+.auth-tabs { display: flex; gap: 18px; margin: 0 0 16px; }
+.auth-tabs button.plain { padding: 2px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; }
+.auth-tabs button.plain.active { border-bottom-color: currentColor; font-weight: 700; color: var(--ink); }
