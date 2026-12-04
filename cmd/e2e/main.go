@@ -4,7 +4,7 @@
 //	CSU_USERNAME=学号 CSU_PASSWORD=密码 go run ./cmd/e2e [baseUrl]
 //
 // It creates and removes a throwaway user (and a one-off register code) in
-// the current data directory; CSU_DK_E2E_EMAIL overrides the test address.
+// the current data directory; CSU_DK_E2E_USER overrides the test username.
 package main
 
 import (

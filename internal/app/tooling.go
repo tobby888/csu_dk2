@@ -152,7 +152,7 @@ func SyncBuildings(write bool, out io.Writer) int {
 
 type e2eRunner struct {
 	base     string
-	email    string
+	username string
 	cookie   string
 	failures int
 	client   *http.Client
@@ -208,11 +208,11 @@ func E2E(base string, out io.Writer) int {
 	if base == "" {
 		base = fmt.Sprintf("http://127.0.0.1:%d", Cfg.Port)
 	}
-	email := os.Getenv("CSU_DK_E2E_EMAIL")
-	if email == "" {
-		email = "e2e-test@example.com"
+	username := NormalizeUsername(os.Getenv("CSU_DK_E2E_USER"))
+	if username == "" {
+		username = "e2e-test"
 	}
-	e := &e2eRunner{base: base, email: email, client: &http.Client{Timeout: 120 * time.Second}, out: out}
+	e := &e2eRunner{base: base, username: username, client: &http.Client{Timeout: 120 * time.Second}, out: out}
 	status, health := e.call("/api/health", "GET", nil)
 	obj, _ := health.(*pyjson.Object)
 	healthy := status == 200 && obj != nil && obj.Get("ok") == true
@@ -221,42 +221,34 @@ func E2E(base string, out io.Writer) int {
 		return 1
 	}
 	q := DB.Q()
-	if q.FindUserByEmail(email) != nil {
-		fmt.Fprintf(out, "❌ 测试邮箱 %s 已有用户，请换一个邮箱；不会删除现有数据\n", email)
+	if q.FindUserByUsername(username) != nil {
+		fmt.Fprintf(out, "❌ 测试用户名 %s 已被注册，请用 CSU_DK_E2E_USER 换一个；不会删除现有数据\n", username)
 		return 1
 	}
-	code := "424242"
-	hash, err := HashLoginCode(email, code)
-	if err != nil {
-		fmt.Fprintln(out, err)
-		return 1
-	}
-	now := LocalNow(Cfg.TZ)
-	codeID := q.InsertLoginCode(email, hash, ToLocalISO(now.Add(time.Duration(Cfg.CodeMinutes)*time.Minute)), ToLocalISO(now))
 	registerCodes := q.CreateRegisterCodes(1, 1, nil, "e2e", "e2e")
 	defer func() {
-		q.DeleteLoginCode(codeID)
 		q.DeleteRegisterCode(registerCodes[0].ID)
-		q.DeleteUser(email)
+		q.DeleteUser(username)
 	}()
-	return e.run(code, registerCodes[0].Code)
+	return e.run(RandomPassword(), registerCodes[0].Code)
 }
 
-func (e *e2eRunner) run(code, registerCode string) int {
-	status, body := e.call("/api/auth/verify", "POST", pyjson.O("email", e.email, "code", code, "registerCode", registerCode))
-	loggedIn := status == 200 && e.cookie != ""
-	e.ok("邮箱验证码登录（含注册码）", loggedIn, short(body, 80))
-	if !loggedIn {
+func (e *e2eRunner) run(password, registerCode string) int {
+	status, body := e.call("/api/auth/register", "POST", pyjson.O("username", e.username, "password", password, "registerCode", registerCode))
+	registered := status == 200 && e.cookie != ""
+	e.ok("网页注册（含注册码）", registered, short(body, 80))
+	if !registered {
 		return 1
 	}
-	status, body = e.call("/api/auth/verify", "POST", pyjson.O("email", e.email, "code", "000000"))
-	e.ok("错误验证码被拒", status == 400, short(body, 80))
+	e.call("/api/auth/logout", "POST", nil)
+	e.cookie = ""
+	status, body = e.call("/api/auth/login", "POST", pyjson.O("username", e.username, "password", "wrong-password"))
+	e.ok("错误密码被拒", status == 400 && e.cookie == "", short(body, 80))
 	if status != 400 {
-		if status == 429 {
-			fmt.Fprintln(e.out, "验证码校验已被限流，请等限流窗口结束后再测")
-		}
 		return 1
 	}
+	status, body = e.call("/api/auth/login", "POST", pyjson.O("username", e.username, "password", password))
+	e.ok("用户名密码登录", status == 200 && e.cookie != "", short(body, 80))
 	status, _ = e.call("/api/accounts", "GET", nil)
 	e.ok("会话有效", status == 200, "")
 
