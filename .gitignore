@@ -1,0 +1,20 @@
+# 构建产物
+/csu-dk
+/csu-dk.exe
+*.exe
+*.test
+*.out
+
+# 本地配置与数据
+.env
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.ses
+*.key
+*.pem
+
+# 系统
+.DS_Store
+*.log
