@@ -196,8 +196,9 @@ func opObject(r OpResult) *pyjson.Object {
 func registerAPI(rt *router) {
 	rt.add("GET", "/api/health", apiHealth)
 	rt.add("GET", "/api/stats", func(*reqCtx) (*response, error) { return jsonResp(200, StatsSnapshot()), nil })
-	rt.add("POST", "/api/auth/request-code", apiRequestCode)
-	rt.add("POST", "/api/auth/verify", apiVerify)
+	rt.add("POST", "/api/auth/register", apiRegister)
+	rt.add("POST", "/api/auth/login", apiLogin)
+	rt.add("POST", "/api/auth/password", apiPassword)
 	rt.add("POST", "/api/auth/logout", apiLogout)
 	rt.add("GET", "/api/auth/me", apiMe)
 	rt.add("GET", "/api/accounts", apiListAccounts)
@@ -214,58 +215,70 @@ func apiHealth(*reqCtx) (*response, error) {
 	return jsonResp(200, pyjson.O(
 		"ok", true,
 		"time", nowISO(),
-		"mail", MailerEnabled(),
 		"outboundExits", pyjson.O("healthy", int64(healthy), "total", int64(total)),
 		"checkinStart", Cfg.CheckinStart,
 	)), nil
 }
 
-func apiRequestCode(c *reqCtx) (*response, error) {
-	body, err := jsonBody(c)
-	if err != nil {
-		return nil, err
+func authResponse(result AuthResult) *response {
+	if !result.OK {
+		return jsonResp(400, pyjson.O("error", result.Reason))
 	}
-	email, err := strDefault(body, "email")
-	if err != nil {
-		return nil, err
-	}
-	result, err := RequestLoginCode(email, ClientIP(c.r))
-	if err != nil {
-		return nil, err
-	}
-	out := pyjson.O("ok", true, "sent", result.Sent)
-	if !result.Sent && result.DevCode != "" && IsLocalRequest(c.r) {
-		out.Set("devCode", result.DevCode)
-	}
-	return jsonResp(200, out), nil
+	return jsonResp(200, pyjson.O("ok", true, "user", pyjson.O("username", result.User.Username))).
+		header("Set-Cookie", sessionCookieHeader(result.Token))
 }
 
-func apiVerify(c *reqCtx) (*response, error) {
+func stringFields(c *reqCtx, keys ...string) ([]string, error) {
 	body, err := jsonBody(c)
 	if err != nil {
 		return nil, err
 	}
-	email, err := strDefault(body, "email")
+	out := make([]string, len(keys))
+	for i, key := range keys {
+		if out[i], err = strDefault(body, key); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func apiRegister(c *reqCtx) (*response, error) {
+	v, err := stringFields(c, "username", "password", "registerCode")
 	if err != nil {
 		return nil, err
 	}
-	code, err := strDefault(body, "code")
+	result, err := Register(v[0], v[1], v[2], ClientIP(c.r), c.r.Header.Get("User-Agent"))
 	if err != nil {
 		return nil, err
 	}
-	registerCode, err := strDefault(body, "registerCode")
+	return authResponse(result), nil
+}
+
+func apiLogin(c *reqCtx) (*response, error) {
+	v, err := stringFields(c, "username", "password")
 	if err != nil {
 		return nil, err
 	}
-	result, err := VerifyLoginCode(email, code, ClientIP(c.r), c.r.Header.Get("User-Agent"), registerCode)
+	result, err := Login(v[0], v[1], ClientIP(c.r), c.r.Header.Get("User-Agent"))
 	if err != nil {
 		return nil, err
 	}
-	if !result.OK {
-		return jsonResp(400, pyjson.O("error", result.Reason)), nil
+	return authResponse(result), nil
+}
+
+func apiPassword(c *reqCtx) (*response, error) {
+	v, err := stringFields(c, "currentPassword", "newPassword")
+	if err != nil {
+		return nil, err
 	}
-	return jsonResp(200, pyjson.O("ok", true, "user", pyjson.O("email", result.User.Email))).
-		header("Set-Cookie", sessionCookieHeader(result.Token)), nil
+	user, err := currentUser(c)
+	if err != nil {
+		return nil, err
+	}
+	if err := ChangePassword(user, v[0], v[1], c.cookie(SessionCookie)); err != nil {
+		return nil, err
+	}
+	return jsonResp(200, pyjson.O("ok", true)), nil
 }
 
 func apiLogout(c *reqCtx) (*response, error) {
@@ -278,7 +291,7 @@ func apiMe(c *reqCtx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return jsonResp(200, pyjson.O("user", pyjson.O("email", user.Email), "mailEnabled", MailerEnabled())), nil
+	return jsonResp(200, pyjson.O("user", pyjson.O("username", user.Username, "admin", IsAdmin(user.Username)))), nil
 }
 
 func apiListAccounts(c *reqCtx) (*response, error) {
