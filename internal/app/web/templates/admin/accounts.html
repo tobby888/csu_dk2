@@ -1,0 +1,49 @@
+{{define "admintitle"}}账号{{end}}
+{{define "admincontent"}}
+<section class="card">
+  <h2>打卡账号 <span class="muted small">{{len .rows}} 个</span></h2>
+  <form method="get" action="/admin/accounts" class="filters">
+    <input name="q" value="{{.q}}" placeholder="学号或邮箱">
+    <select name="state">
+      <option value="">全部</option>
+      <option value="enabled"{{if eq .state "enabled"}} selected{{end}}>自动打卡开启</option>
+      <option value="disabled"{{if eq .state "disabled"}} selected{{end}}>已暂停</option>
+      <option value="broken"{{if eq .state "broken"}} selected{{end}}>登录故障</option>
+      <option value="verifying"{{if eq .state "verifying"}} selected{{end}}>等待确认</option>
+      <option value="offline"{{if eq .state "offline"}} selected{{end}}>无有效登录态</option>
+    </select>
+    <button type="submit">筛选</button>
+  </form>
+  <div class="table-wrap">
+    <table class="dense">
+      <thead><tr><th>ID</th><th>学号</th><th>所属用户</th><th>自动</th><th>账号状态</th><th>登录态</th><th>今日结果</th><th>时段</th><th>不早于</th><th>楼栋</th><th>最近运行</th><th>最近说明</th><th></th></tr></thead>
+      <tbody>
+      {{range .rows}}{{$a := .A}}
+        <tr>
+          <td class="mono">{{$a.ID}}</td>
+          <td class="mono">{{$a.CsuUsername}}</td>
+          <td><a href="/admin/users/{{$a.UserID}}">{{or .Owner "—"}}</a></td>
+          <td>{{if $a.Enabled}}<span class="ok">开</span>{{else}}停{{end}}</td>
+          <td class="{{.View.Status.Cls}}">{{.View.Status.Label}}</td>
+          <td>{{if .Online}}<span class="ok">有效</span>{{else}}<span class="muted">无</span>{{end}}</td>
+          <td class="{{.View.Today.Cls}}">{{.View.Today.Label}}</td>
+          <td class="mono">{{or .View.Window "—"}}</td>
+          <td class="mono">{{orDash $a.NotBefore}}</td>
+          <td>{{or $a.Dkdz "—"}}</td>
+          <td class="mono nowrap">{{fmtFull (deref $a.LastRunAt)}}</td>
+          <td class="small wrap">{{short (deref $a.LastMessage) 40}}</td>
+          <td class="nowrap">
+            <form method="post" action="/admin/accounts/{{$a.ID}}/toggle" class="inline"><input type="hidden" name="back" value="/admin/accounts">
+              <button class="plain small" type="submit">{{if $a.Enabled}}暂停{{else}}开启{{end}}</button></form>
+            <form method="post" action="/admin/accounts/{{$a.ID}}/run" class="inline" data-confirm="立即为 {{$a.CsuUsername}} 打卡？"><input type="hidden" name="back" value="/admin/accounts">
+              <button class="plain small" type="submit">打卡</button></form>
+          </td>
+        </tr>
+      {{else}}
+        <tr><td colspan="13" class="muted">没有符合条件的账号</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

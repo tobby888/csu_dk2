@@ -1,0 +1,43 @@
+{{define "admintitle"}}注册码{{end}}
+{{define "admincontent"}}
+<section class="card">
+  <h2>生成注册码</h2>
+  {{if not .required}}<p class="msg err">当前 CSU_DK_REQUIRE_REGISTER_CODE=false：新用户注册不需要注册码。</p>{{end}}
+  <p class="muted">新邮箱首次登录时必须填写注册码；管理员邮箱和已注册用户不需要。</p>
+  <form method="post" action="/admin/codes" class="filters">
+    <label>数量 <input name="count" type="number" min="1" max="50" value="1" size="4"></label>
+    <label>每个可用次数 <input name="max_uses" type="number" min="1" max="1000" value="1" size="4"></label>
+    <label>有效天数 <input name="days" type="number" min="0" max="365" value="7" size="4"><span class="muted small">0 = 永久</span></label>
+    <label>备注 <input name="note" maxlength="100" placeholder="发给谁"></label>
+    <button type="submit">生成</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>全部注册码 <span class="muted small">{{len .rows}} 个</span></h2>
+  <div class="table-wrap">
+    <table class="dense">
+      <thead><tr><th>注册码</th><th>状态</th><th class="right">已用 / 上限</th><th>过期时间</th><th>备注</th><th>创建</th><th>使用者</th><th></th></tr></thead>
+      <tbody>
+      {{range .rows}}
+        <tr{{if contains $.fresh .Code}} class="fresh"{{end}}>
+          <td class="mono code">{{.Code}}</td>
+          <td class="{{if .Usable}}ok{{else}}muted{{end}}">{{.StateLabel}}</td>
+          <td class="mono right">{{.UsedCount}} / {{.MaxUses}}</td>
+          <td class="mono nowrap">{{if .ExpiresAt}}{{fmtFull (deref .ExpiresAt)}}{{else}}永久{{end}}</td>
+          <td>{{or .Note "—"}}</td>
+          <td class="small nowrap">{{fmtFull .CreatedAt}}<br><span class="muted">{{.CreatedBy}}</span></td>
+          <td class="small">{{range .Uses}}<div>{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Email}}</a>{{else}}{{.Email}}（已删除）{{end}} <span class="muted mono">{{fmtFull .UsedAt}} {{.IP}}</span></div>{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="nowrap">
+            {{if not .Revoked}}<form method="post" action="/admin/codes/{{.ID}}/revoke" class="inline" data-confirm="作废注册码 {{.Code}}？"><button class="plain small" type="submit">作废</button></form>{{end}}
+            <form method="post" action="/admin/codes/{{.ID}}/delete" class="inline" data-confirm="删除注册码 {{.Code}} 及其使用记录？"><button class="plain small danger" type="submit">删除</button></form>
+          </td>
+        </tr>
+      {{else}}
+        <tr><td colspan="8" class="muted">还没有注册码</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

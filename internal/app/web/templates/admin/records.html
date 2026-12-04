@@ -1,0 +1,44 @@
+{{define "admintitle"}}打卡记录{{end}}
+{{define "admincontent"}}
+<section class="card">
+  <h2>打卡记录</h2>
+  <form method="get" action="/admin/records" class="filters">
+    <input name="username" value="{{.f.Username}}" placeholder="学号">
+    <input name="day" value="{{.f.Day}}" placeholder="日期 YYYY-MM-DD">
+    <select name="status">
+      <option value="">全部结果</option>
+      {{range .statuses}}<option value="{{.}}"{{if eq . $.f.Status}} selected{{end}}>{{statusLabel .}}</option>{{end}}
+    </select>
+    <select name="trigger">
+      <option value="">全部触发</option>
+      <option value="schedule"{{if eq .f.Trigger "schedule"}} selected{{end}}>定时</option>
+      <option value="manual"{{if eq .f.Trigger "manual"}} selected{{end}}>手动</option>
+    </select>
+    {{if .f.AccountID}}<input type="hidden" name="account" value="{{.f.AccountID}}"><span class="muted">账号 #{{.f.AccountID}}</span>{{end}}
+    <button type="submit">筛选</button>
+    <a class="plain-link" href="/admin/records">清除</a>
+  </form>
+  <div class="table-wrap">
+    <table class="dense">
+      <thead><tr><th>ID</th><th>时间</th><th>学号</th><th>用户</th><th>触发</th><th>结果</th><th>打卡时间</th><th>说明</th></tr></thead>
+      <tbody>
+      {{range .rows}}
+        <tr>
+          <td class="mono">{{.ID}}</td>
+          <td class="mono nowrap">{{fmtFull .RunAt}}</td>
+          <td class="mono"><a href="/admin/records?account={{.AccountID}}">{{or .Username "—"}}</a></td>
+          <td>{{if .UserID}}<a href="/admin/users/{{.UserID}}">{{.Email}}</a>{{else}}—{{end}}</td>
+          <td>{{.Trigger}}</td>
+          <td><span class="badge {{statusClass .Status}}">{{statusLabel .Status}}</span></td>
+          <td class="mono">{{deref .Dksj}}</td>
+          <td class="wrap">{{deref .Message}}</td>
+        </tr>
+      {{else}}
+        <tr><td colspan="8" class="muted">没有记录</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{if .next}}<p><a class="plain-link" href="{{.next}}">更早的记录 →</a></p>{{end}}
+</section>
+{{end}}

@@ -1,0 +1,57 @@
+/* 管理后台补充样式，基于 app.css 的变量和组件。 */
+body.admin { max-width: 1280px; }
+.admin-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.admin-head h1 a { color: inherit; text-decoration: none; }
+.admin-nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.admin-nav a { text-decoration: none; padding: 2px 0; border-bottom: 2px solid transparent; color: inherit; }
+.admin-nav a.active { border-bottom-color: currentColor; font-weight: 700; }
+.admin-head .status { margin-left: auto; }
+.admin-main { display: block; }
+.flash { padding: 8px 12px; border: 2px solid currentColor; margin: 12px 0; }
+.flash.ok { color: var(--ok, #0a7d2c); }
+.flash.err { color: var(--err, #c0262d); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 16px 0; }
+.tile { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 2px solid currentColor; color: inherit; text-decoration: none; }
+.tile-num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tile-label { font-size: 13px; opacity: .75; }
+.tile.ok .tile-num, td.ok, span.ok, .ok { color: var(--ok, #0a7d2c); }
+.tile.err .tile-num, td.err, .err { color: var(--err, #c0262d); }
+.tile.warn .tile-num, td.warn { color: #b26a00; }
+
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
+.grid2 > .card, .grid2 > table { margin: 0; }
+.admin .card { margin: 16px 0; }
+.admin h3 { font-size: 15px; margin: 16px 0 8px; }
+
+table.kv { width: 100%; border-collapse: collapse; }
+table.kv th { text-align: left; font-weight: 500; opacity: .75; width: 38%; padding: 4px 8px 4px 0; vertical-align: top; }
+table.kv td { padding: 4px 0; }
+table.dense td, table.dense th, table.logs td, table.logs th { padding: 5px 8px; font-size: 13px; vertical-align: top; }
+table.logs pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 6px 0 0; max-height: 360px; overflow: auto; }
+table.logs summary { cursor: pointer; overflow-wrap: anywhere; }
+.right { text-align: right; }
+.nowrap { white-space: nowrap; }
+.wrap { overflow-wrap: anywhere; }
+.small { font-size: 12px; }
+
+table.bars { width: 100%; border-collapse: collapse; }
+table.bars td, table.bars th { padding: 4px 6px; font-size: 13px; }
+.barcell { width: 45%; }
+.barcell.stack { display: flex; height: 18px; align-items: center; }
+.bar { display: inline-block; height: 12px; min-width: 0; vertical-align: middle; background: currentColor; opacity: .55; }
+.bar-success { background: var(--ok, #0a7d2c); opacity: .8; }
+.bar-failed { background: var(--err, #c0262d); opacity: .8; }
+.bar-noTask, .bar-notDue { background: #888; }
+.bar-pending, .bar-verifying { background: #b26a00; }
+.bar-expired, .bar-other { background: #555; opacity: .35; }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.filters input, .filters select { width: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 12px 0; }
+form.inline { display: inline; margin: 0; }
+button.small { font-size: 12px; padding: 2px 6px; }
+td.code { cursor: copy; letter-spacing: 1px; }
+td.code.copied::after { content: " ✓ 已复制"; font-size: 12px; color: var(--ok, #0a7d2c); }
+tr.fresh td { background: rgba(10, 125, 44, .12); }
+.badge { white-space: nowrap; }

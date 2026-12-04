@@ -1,0 +1,114 @@
+{{define "admintitle"}}用户 {{.target.Email}}{{end}}
+{{define "admincontent"}}
+{{$back := printf "/admin/users/%d" .target.ID}}
+<section class="card">
+  <h2>{{.target.Email}}{{if .is_admin}} <span class="badge">管理员</span>{{end}}</h2>
+  <table class="kv">
+    <tr><th>用户 ID</th><td class="mono">{{.target.ID}}</td></tr>
+    <tr><th>注册时间</th><td class="mono">{{fmtFull .target.CreatedAt}}</td></tr>
+    <tr><th>最近登录</th><td class="mono">{{fmtFull (deref .target.LastLoginAt)}}</td></tr>
+    <tr><th>打卡账号</th><td>{{len .accounts}} 个</td></tr>
+    <tr><th>注册码</th><td>{{range .code_uses}}<span class="mono">{{.Code}}</span>（{{fmtFull .UsedAt}}，IP {{or .IP "—"}}） {{else}}—（管理员、旧用户或未启用注册码时注册）{{end}}</td></tr>
+  </table>
+  <div class="actions">
+    <form method="post" action="/admin/users/{{.target.ID}}/revoke-sessions" data-confirm="注销该用户的全部登录会话？">
+      <button class="plain" type="submit">注销全部会话</button>
+    </form>
+    {{if not .is_self}}
+    <form method="post" action="/admin/users/{{.target.ID}}/delete" data-confirm="删除该用户及其全部打卡账号和记录？此操作不可恢复。">
+      <button class="plain danger" type="submit">删除用户</button>
+    </form>
+    {{end}}
+    <a class="plain-link" href="/admin/logs?user={{.target.ID}}">查看该用户全部日志</a>
+  </div>
+</section>
+
+<section class="card">
+  <h2>登录会话 <span class="muted small">{{len .sessions}} 个</span></h2>
+  <div class="table-wrap">
+    <table class="dense">
+      <thead><tr><th>令牌摘要</th><th>创建</th><th>过期</th><th>浏览器</th></tr></thead>
+      <tbody>
+      {{range .sessions}}
+        <tr{{if .Expired}} class="muted"{{end}}><td class="mono">{{.Hash}}…</td><td class="mono nowrap">{{fmtFull .CreatedAt}}</td><td class="mono nowrap">{{fmtFull .ExpiresAt}}{{if .Expired}}（已过期）{{end}}</td><td class="small wrap">{{or .UserAgent "—"}}</td></tr>
+      {{else}}
+        <tr><td colspan="4" class="muted">没有会话</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{{range .accounts}}{{$a := .A}}
+<section class="card">
+  <h2><span class="mono">{{$a.CsuUsername}}</span> <span class="muted small">账号 #{{$a.ID}}</span></h2>
+  <div class="grid2">
+    <table class="kv">
+      <tr><th>自动打卡</th><td>{{if $a.Enabled}}<span class="ok">开启</span>{{else}}已暂停{{end}}</td></tr>
+      <tr><th>账号状态</th><td class="{{.View.Status.Cls}}">{{.View.Status.Label}}{{if $a.AuthError}}（{{$a.AuthError}}）{{end}}</td></tr>
+      <tr><th>今日结果</th><td class="{{.View.Today.Cls}}">{{.View.Today.Label}}</td></tr>
+      <tr><th>登录态</th><td>{{if .Online}}<span class="ok">今日有效</span>{{else}}无 / 已过期{{end}}，获取于 {{fmtFull (deref $a.TokenAt)}}</td></tr>
+      <tr><th>类型（lx）</th><td class="mono">{{or $a.Lx "—"}}</td></tr>
+      <tr><th>打卡时段</th><td class="mono">{{or .View.Window "—"}}</td></tr>
+      <tr><th>不早于</th><td class="mono">{{orDash $a.NotBefore}}</td></tr>
+    </table>
+    <table class="kv">
+      <tr><th>楼栋</th><td>{{or $a.Dkdz "—"}}</td></tr>
+      <tr><th>坐标</th><td class="mono">{{derefF $a.Jd}}, {{derefF $a.Wd}}</td></tr>
+      <tr><th>最近运行</th><td class="mono">{{fmtFull (deref $a.LastRunAt)}}</td></tr>
+      <tr><th>最近结果</th><td>{{if $a.LastStatus}}<span class="badge {{statusClass (deref $a.LastStatus)}}">{{statusLabel (deref $a.LastStatus)}}</span>{{else}}—{{end}} {{deref $a.LastMessage}}</td></tr>
+      <tr><th>等待确认</th><td>{{if .Verification}}提交于 {{fmtFull .Verification.RunAt}}，下次查询 {{fmtFull .Verification.NextAt}}（第 {{.Verification.Rounds}} 轮）{{else}}—{{end}}</td></tr>
+      <tr><th>待发通知</th><td>{{if .CredNotice}}密码失效通知（已试 {{.CredNotice.Attempts}} 次）{{end}}{{if .SchedNotice}} 时段变更通知（已试 {{.SchedNotice.Attempts}} 次）{{end}}{{if not (or .CredNotice .SchedNotice)}}—{{end}}</td></tr>
+      <tr><th>创建 / 更新</th><td class="mono">{{fmtFull $a.CreatedAt}} / {{fmtFull $a.UpdatedAt}}</td></tr>
+    </table>
+  </div>
+  <div class="actions">
+    <form method="post" action="/admin/accounts/{{$a.ID}}/toggle"><input type="hidden" name="back" value="{{$back}}">
+      <button class="plain" type="submit">{{if $a.Enabled}}暂停自动打卡{{else}}开启自动打卡{{end}}</button></form>
+    <form method="post" action="/admin/accounts/{{$a.ID}}/run" data-confirm="立即为 {{$a.CsuUsername}} 打卡？"><input type="hidden" name="back" value="{{$back}}">
+      <button class="plain" type="submit">立即打卡</button></form>
+    <a class="plain-link" href="/admin/records?account={{$a.ID}}">全部记录</a>
+    <a class="plain-link" href="/admin/logs?account={{$a.ID}}">账号日志</a>
+  </div>
+  <div class="table-wrap">
+    <table class="dense">
+      <thead><tr><th>时间</th><th>触发</th><th>结果</th><th>打卡时间</th><th>说明</th></tr></thead>
+      <tbody>
+      {{range .Records}}
+        <tr><td class="mono nowrap">{{fmtFull .RunAt}}</td><td>{{.Trigger}}</td><td><span class="badge {{statusClass .Status}}">{{statusLabel .Status}}</span></td><td class="mono">{{deref .Dksj}}</td><td class="wrap">{{deref .Message}}</td></tr>
+      {{else}}
+        <tr><td colspan="5" class="muted">暂无历史记录</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{else}}
+<section class="card"><p class="muted">该用户没有打卡账号</p></section>
+{{end}}
+
+<section class="card">
+  <h2>相关日志 <span class="muted small">最近 {{len .logs}} 条</span></h2>
+  {{template "logtable" .logs}}
+</section>
+{{end}}
+
+{{define "logtable"}}
+<div class="table-wrap">
+<table class="logs">
+  <thead><tr><th>时间</th><th>级别</th><th>事件</th><th>详情</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr>
+    <td class="mono nowrap">{{fmtFull .Local}}</td>
+    <td class="{{levelClass .Level}}">{{.Level}}</td>
+    <td class="mono"><a href="/admin/logs?event={{.Event}}">{{.Event}}</a></td>
+    <td><details><summary class="mono small">{{.Summary}}</summary><pre>{{.Pretty}}</pre></details></td>
+  </tr>
+  {{else}}
+  <tr><td colspan="4" class="muted">暂无日志</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}

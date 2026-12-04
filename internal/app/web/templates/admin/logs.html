@@ -1,0 +1,41 @@
+{{define "admintitle"}}日志{{end}}
+{{define "admincontent"}}
+<section class="card">
+  <h2>事件日志 <span class="muted small">已脱敏，保留 {{.retention}} 天</span></h2>
+  <form method="get" action="/admin/logs" class="filters">
+    <select name="event">
+      <option value="">全部事件</option>
+      {{range .events}}<option value="{{index . 0}}"{{if eq (index . 0) $.f.Event}} selected{{end}}>{{index . 0}}（{{index . 1}}）</option>{{end}}
+    </select>
+    <select name="level">
+      <option value="">全部级别</option>
+      {{range .levels}}<option value="{{.}}"{{if eq . $.f.Level}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <input name="q" value="{{.f.Search}}" placeholder="关键字">
+    <input name="account" value="{{if .f.AccountID}}{{.f.AccountID}}{{end}}" placeholder="账号 ID" size="8">
+    <input name="user" value="{{if .f.UserID}}{{.f.UserID}}{{end}}" placeholder="用户 ID" size="8">
+    <button type="submit">筛选</button>
+    <a class="plain-link" href="/admin/logs">清除</a>
+  </form>
+  <div class="table-wrap">
+  <table class="logs">
+    <thead><tr><th>ID</th><th>时间</th><th>级别</th><th>事件</th><th>关联</th><th>详情</th></tr></thead>
+    <tbody>
+    {{range .rows}}
+    <tr>
+      <td class="mono">{{.ID}}</td>
+      <td class="mono nowrap" title="UTC {{.T}}">{{fmtFull .Local}}</td>
+      <td class="{{levelClass .Level}}">{{.Level}}</td>
+      <td class="mono"><a href="/admin/logs?event={{.Event}}">{{.Event}}</a></td>
+      <td class="nowrap">{{if .UserID}}<a href="/admin/users/{{.UserID}}">用户 {{.UserID}}</a> {{end}}{{if .AccountID}}<a href="/admin/logs?account={{.AccountID}}">账号 {{.AccountID}}</a>{{end}}</td>
+      <td><details><summary class="mono small">{{.Summary}}</summary><pre>{{.Pretty}}</pre></details></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="muted">没有日志</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{if .next}}<p><a class="plain-link" href="{{.next}}">更早的日志 →</a></p>{{end}}
+</section>
+{{end}}

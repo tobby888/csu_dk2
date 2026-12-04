@@ -1,0 +1,34 @@
+{{define "adminbase"}}<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{block "admintitle" .}}管理后台{{end}} · 妙妙道具</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/admin.css">
+<script src="/static/admin.js" defer></script>
+</head>
+<body class="admin">
+<header class="admin-head">
+  <h1><a href="/admin">妙妙道具 · 管理后台</a></h1>
+  <nav class="admin-nav">
+    <a href="/admin"{{if eq .nav "overview"}} class="active"{{end}}>概览</a>
+    <a href="/admin/users"{{if eq .nav "users"}} class="active"{{end}}>用户</a>
+    <a href="/admin/accounts"{{if eq .nav "accounts"}} class="active"{{end}}>账号</a>
+    <a href="/admin/records"{{if eq .nav "records"}} class="active"{{end}}>打卡记录</a>
+    <a href="/admin/logs"{{if eq .nav "logs"}} class="active"{{end}}>日志</a>
+    <a href="/admin/codes"{{if eq .nav "codes"}} class="active"{{end}}>注册码</a>
+  </nav>
+  <div class="status">
+    <span class="muted">{{.admin_email}} · {{.now}}</span>
+    <a href="/dashboard" class="plain-link">返回前台</a>
+  </div>
+</header>
+{{if .flash}}<p class="flash {{.flash_kind}}">{{.flash}}</p>{{end}}
+<main class="admin-main">
+{{block "admincontent" .}}{{end}}
+</main>
+</body>
+</html>
+{{end}}

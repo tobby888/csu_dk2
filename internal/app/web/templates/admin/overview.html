@@ -1,0 +1,80 @@
+{{define "admintitle"}}概览{{end}}
+{{define "admincontent"}}
+{{$c := .counts}}
+<section class="tiles">
+  <a class="tile" href="/admin/users"><span class="tile-num">{{$c.Users}}</span><span class="tile-label">用户（今日新增 {{$c.NewUsersToday}}）</span></a>
+  <a class="tile" href="/admin/accounts"><span class="tile-num">{{$c.Accounts}}</span><span class="tile-label">打卡账号（开启 {{$c.Enabled}}）</span></a>
+  <a class="tile{{if $c.NeedsReauth}} warn{{end}}" href="/admin/accounts?state=broken"><span class="tile-num">{{$c.NeedsReauth}}</span><span class="tile-label">登录故障账号</span></a>
+  <div class="tile"><span class="tile-num">{{$c.Sessions}}</span><span class="tile-label">有效会话</span></div>
+  <a class="tile" href="/admin/records"><span class="tile-num">{{$c.RecordsToday}}</span><span class="tile-label">今日打卡记录</span></a>
+  <div class="tile ok"><span class="tile-num">{{$c.SuccessToday}}</span><span class="tile-label">今日成功 / 已打</span></div>
+  <a class="tile{{if $c.FailedToday}} err{{end}}" href="/admin/records?status=failed"><span class="tile-num">{{$c.FailedToday}}</span><span class="tile-label">今日失败</span></a>
+  <a class="tile" href="/admin/accounts?state=verifying"><span class="tile-num">{{$c.Verifying}}</span><span class="tile-label">等待学校确认</span></a>
+  <a class="tile" href="/admin/codes"><span class="tile-num">{{$c.CodesActive}}/{{$c.CodesTotal}}</span><span class="tile-label">可用注册码（已用 {{$c.CodeUses}} 次）</span></a>
+  <a class="tile" href="/admin/logs"><span class="tile-num">{{$c.EventsToday}}</span><span class="tile-label">今日日志（共 {{$c.EventsTotal}}）</span></a>
+  <a class="tile{{if $c.WarningsToday}} warn{{end}}" href="/admin/logs?level=warning"><span class="tile-num">{{$c.WarningsToday}}</span><span class="tile-label">今日警告</span></a>
+  <a class="tile{{if $c.ErrorsToday}} err{{end}}" href="/admin/logs?level=error"><span class="tile-num">{{$c.ErrorsToday}}</span><span class="tile-label">今日错误</span></a>
+  <div class="tile"><span class="tile-num">{{$c.CredentialNotices}} / {{$c.ScheduleNotices}}</span><span class="tile-label">待发通知（密码 / 时段）</span></div>
+</section>
+
+<div class="grid2">
+<section class="card">
+  <h2>今日开启账号状态 <span class="muted small">共 {{.stats_total}} 个</span>
+    <form method="post" action="/admin/maintenance" class="inline"><button class="plain small" type="submit">刷新统计</button></form>
+  </h2>
+  <table class="bars">
+    {{range .categories}}
+    <tr><td>{{.Label}}</td><td class="mono right">{{.Count}}</td>
+        <td class="barcell"><span class="bar bar-{{.Key}}" style="width: {{.Pct}}%"></span></td></tr>
+    {{end}}
+  </table>
+</section>
+
+<section class="card">
+  <h2>近 14 天打卡记录</h2>
+  {{if .trend}}
+  <table class="bars">
+    <thead><tr><th>日期</th><th class="right">合计</th><th class="right">成功</th><th class="right">失败</th><th class="right">无需</th><th></th></tr></thead>
+    {{range .trend}}
+    <tr><td class="mono"><a href="/admin/records?day={{.Day}}">{{.Day}}</a></td><td class="mono right">{{.Total}}</td>
+        <td class="mono right ok">{{.Success}}</td><td class="mono right err">{{.Failed}}</td><td class="mono right">{{.NoTask}}</td>
+        <td class="barcell stack"><span class="bar bar-success" style="width: {{.SuccessPct}}%"></span><span class="bar bar-failed" style="width: {{.FailedPct}}%"></span><span class="bar bar-noTask" style="width: {{.NoTaskPct}}%"></span><span class="bar bar-other" style="width: {{.OtherPct}}%"></span></td></tr>
+    {{end}}
+  </table>
+  {{else}}<p class="muted">暂无记录</p>{{end}}
+</section>
+</div>
+
+<div class="grid2">
+<section class="card">
+  <h2>调度与风控</h2>
+  <table class="kv">{{range .risk}}<tr><th>{{.Key}}</th><td>{{.Value}}</td></tr>{{end}}</table>
+  <h3>出口</h3>
+  {{if .exits}}
+  <table class="kv">{{range .exits}}<tr><th class="mono">{{.Exit}}</th><td class="{{if .Healthy}}ok{{else}}err{{end}}">{{if .Healthy}}正常{{else}}冷却至 {{.Until}}{{end}}</td></tr>{{end}}</table>
+  {{else}}<p class="muted">直连（未配置 CSU_DK_PROXIES）</p>{{end}}
+</section>
+
+<section class="card">
+  <h2>运行配置</h2>
+  <table class="kv">{{range .config}}<tr><th>{{.Key}}</th><td class="wrap">{{.Value}}</td></tr>{{end}}</table>
+</section>
+</div>
+
+<section class="card">
+  <h2>最近错误 <a class="plain-link small" href="/admin/logs?level=error">全部</a></h2>
+  {{template "loglist" .errors}}
+  <h3>最近警告 <a class="plain-link small" href="/admin/logs?level=warning">全部</a></h3>
+  {{template "loglist" .warnings}}
+</section>
+{{end}}
+
+{{define "loglist"}}
+{{if .}}
+<table class="logs">
+  {{range .}}
+  <tr><td class="mono nowrap">{{fmtFull .Local}}</td><td><a href="/admin/logs?event={{.Event}}" class="mono">{{.Event}}</a></td><td class="mono small wrap">{{.Summary}}</td></tr>
+  {{end}}
+</table>
+{{else}}<p class="muted">无</p>{{end}}
+{{end}}

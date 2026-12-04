@@ -1,0 +1,7 @@
+{{define "admintitle"}}无权访问{{end}}
+{{define "admincontent"}}
+<section class="card">
+  <h2>无权访问</h2>
+  <p>当前账号（{{.admin_email}}）不是管理员。管理员邮箱由服务端环境变量 <code>CSU_DK_ADMIN_EMAILS</code> 配置。</p>
+</section>
+{{end}}
