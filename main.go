@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ const usage = `用法：csu-dk [子命令]
   db-init                 按最新结构建库（已存在则只核对结构）
   db-check                核对当前库结构
   register-code [选项]    生成注册码（-n 数量 -uses 每个可用次数 -days 有效天数 -note 备注）
+  set-password <用户名>   重置该用户的网页登录密码（从标准输入读一行，首尾空白会去掉；留空则随机生成并打印）
   -h, --help              显示帮助
   不带子命令                启动服务（HTTP + 调度器同进程）
 `
@@ -32,8 +34,9 @@ func run(argv []string) int {
 	if len(argv) > 0 {
 		command = argv[0]
 	}
-	known := command == "all" || command == "db-init" || command == "db-check" || command == "register-code"
-	if !known || (command != "register-code" && len(argv) > 1) {
+	known := command == "all" || command == "db-init" || command == "db-check" || command == "register-code" || command == "set-password"
+	badArgs := (command == "set-password" && len(argv) != 2) || (command != "register-code" && command != "set-password" && len(argv) > 1)
+	if !known || badArgs {
 		fmt.Fprint(os.Stderr, usage+"\n")
 		return 2
 	}
@@ -46,6 +49,8 @@ func run(argv []string) int {
 		return runDB(command)
 	case "register-code":
 		return registerCode(argv[1:])
+	case "set-password":
+		return setPassword(argv[1])
 	}
 	return app.Serve()
 }
@@ -98,5 +103,38 @@ func registerCode(args []string) int {
 		}
 		fmt.Printf("%s  可用 %d 次  过期 %s\n", code.Code, code.MaxUses, expires)
 	}
+	return 0
+}
+
+func setPassword(username string) int {
+	if err := app.OpenDatabase(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer app.DB.Close()
+	user := app.DB.Q().FindUserByUsername(app.NormalizeUsername(username))
+	if user == nil {
+		fmt.Fprintf(os.Stderr, "用户不存在：%s\n", username)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "输入 %s 的新密码（8-128 位，直接回车则随机生成）：", user.Username)
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	// Shells may prepend a BOM or add stray whitespace to piped input.
+	password := strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+	generated := password == ""
+	if generated {
+		password = app.RandomPassword()
+	}
+	if err := app.ResetPassword(user.ID, password); err != nil {
+		fmt.Fprintln(os.Stderr, "\n"+err.Error())
+		return 1
+	}
+	fmt.Fprintln(os.Stderr)
+	if generated {
+		fmt.Printf("已为 %s 生成新密码：%s\n", user.Username, password)
+	} else {
+		fmt.Printf("已为 %s 设置新密码\n", user.Username)
+	}
+	fmt.Println("该用户已在所有设备退出登录")
 	return 0
 }
